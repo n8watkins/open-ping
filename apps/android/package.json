@@ -20,7 +20,7 @@
     "@capacitor/core": "8.5.3"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.5.3",
+    "@capacitor/cli": "8.7.1",
     "typescript": "5.9.3",
     "vite": "6.4.5",
     "vitest": "4.1.12"
