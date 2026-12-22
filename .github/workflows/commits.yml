@@ -9,11 +9,15 @@ on:
   pull_request:
     # edited: a new title is checked too (a squash merge commits the title).
     types: [opened, synchronize, reopened, edited]
-  workflow_dispatch: # the release train runs it on its release commit
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   check:
-    uses: n8watkins/release-kit/.github/workflows/commits.yml@v2.12.0
+    uses: n8watkins/release-kit/.github/workflows/commits.yml@v3.0.1
+    with:
+      # true: a pull request is checked by its title alone, because a squash
+      # merge drops the commits inside it (.release.json "squashOnly").
+      squash-only: false # release-kit: squash only

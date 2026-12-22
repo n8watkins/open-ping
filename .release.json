@@ -1,6 +1,7 @@
 {
   "versionFiles": [],
-  "workflows": "package",
   "repository": "n8watkins/open-ping",
-  "visibility": "public"
+  "visibility": "public",
+  "level": "release",
+  "branchRules": false
 }
