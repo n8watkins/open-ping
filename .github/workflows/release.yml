@@ -8,6 +8,10 @@ on:
   push:
     tags:
       - "v[0-9]*"
+    # A rehearsal: npm run release -- --push has the release commit checked here
+    # before the tag is public. Nothing is published from a branch.
+    branches:
+      - "release/v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
     inputs:
       tag:
@@ -24,6 +28,6 @@ jobs:
     if: github.repository == 'n8watkins/open-ping' # release-kit: fork guard
     permissions:
       contents: write # only the kit's publish job uses it
-    uses: n8watkins/release-kit/.github/workflows/release.yml@v2.12.0
+    uses: n8watkins/release-kit/.github/workflows/release.yml@v3.0.1
     with:
       tag: ${{ inputs.tag || '' }}
