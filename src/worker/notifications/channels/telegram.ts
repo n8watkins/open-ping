@@ -11,7 +11,7 @@
 
 import type { NotificationPayload } from "../payload";
 import { emailButtonLabel, metaLines } from "../payload";
-import { SEND_TIMEOUT_MS, parseRetryAfter, redactSecret, truncate, type SendResult } from "./http";
+import { parseRetryAfter, postAlert, redactSecret, truncate, type SendResult } from "./http";
 
 export const TELEGRAM_API_ORIGIN = "https://api.telegram.org";
 
@@ -67,18 +67,12 @@ interface TelegramError {
 }
 
 export async function sendTelegramMessage(botToken: string, message: TelegramMessage): Promise<SendResult> {
-  let res: Response;
-  try {
-    res = await fetch(`${TELEGRAM_API_ORIGIN}/bot${botToken}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(message),
-      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-    });
-  } catch {
-    // Never surface the exception: it can carry the request URL, which holds the token.
-    return { ok: false, error: "network_error" };
-  }
+  const res = await postAlert(
+    `${TELEGRAM_API_ORIGIN}/bot${botToken}/sendMessage`,
+    { "Content-Type": "application/json" },
+    JSON.stringify(message),
+  );
+  if (!res) return { ok: false, error: "network_error" };
 
   let parsed: TelegramError | null;
   try {
@@ -89,13 +83,17 @@ export async function sendTelegramMessage(botToken: string, message: TelegramMes
   if (res.ok && parsed?.ok !== false) return { ok: true, status: res.status };
 
   let error = "telegram_error";
-  const description = typeof parsed?.description === "string" ? parsed.description : "";
+  // Belt and braces: an error never carries the token, even if Telegram echoed
+  // it. Taken out before the cut, which could leave part of it behind.
+  const description = redactSecret(
+    typeof parsed?.description === "string" ? parsed.description : "",
+    botToken,
+    "[bot token]",
+  );
   if (description) error = `telegram_error: ${description.slice(0, 200)}`;
   const migrated = parsed?.parameters?.migrate_to_chat_id;
   if (typeof migrated === "number") error += ` (the group is now chat id ${migrated})`;
 
-  // Belt and braces: an error never carries the token, even if Telegram echoed it.
-  error = redactSecret(error, botToken, "[bot token]");
   const result: SendResult = { ok: false, status: res.status, error };
   const retryAfter = parsed?.parameters?.retry_after;
   if (typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter > 0) {

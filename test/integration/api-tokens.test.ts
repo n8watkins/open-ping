@@ -393,7 +393,7 @@ describe("scoped tokens", () => {
     await expectRefused(token, [["GET", "/api/settings"]], "settings:read");
     await expectRefused(token, [["GET", "/api/data/export"]], "backups:read");
     await expectRefused(token, [["GET", "/api/admin/rekey/status"]], "encryption:read");
-    await expectRefused(token, [["GET", "/api/waitlist"]], "site:read");
+    await expectRefused(token, [["GET", "/api/events"]], "site:read");
     await expectRefused(token, [["GET", "/api/passkeys"]], "security:read");
     await expectRefused(token, [["POST", `/api/monitors/${monitorId}/pause`]], "monitors:edit");
     await expectRefused(token, [["POST", "/api/maintenance", { title: "x" }]], "maintenance:edit");
@@ -497,6 +497,35 @@ describe("scoped tokens", () => {
     });
     // ...and it still can't manage tokens.
     expect((await call("/api/api-tokens", { json: { name: "x" }, headers: asBearer(token) })).status).toBe(403);
+  });
+
+  it("can't change the installation URL, where sign-in links point, whatever their permissions", async () => {
+    const session = await signIn();
+    const put = (settings: Record<string, string>, headers: Record<string, string>) =>
+      call("/api/settings", { method: "PUT", json: { settings }, headers });
+    const stored = async () =>
+      (await env.DB.prepare("SELECT value FROM settings WHERE key = 'app_url'").first<{ value: string }>())?.value;
+    const owner = { cookie: session.cookie, "x-csrf-token": session.csrf };
+    expect((await put({ app_url: ORIGIN }, owner)).status).toBe(200);
+
+    const token = `opk_${randomToken(32)}`;
+    await env.DB.prepare(
+      "INSERT INTO api_tokens (id, name, token_hash, prefix, created_at, last_used_at) VALUES ('tok_url', 'Url', ?, ?, ?, NULL)",
+    )
+      .bind(await sha256hex(token), token.slice(0, 8), Date.now())
+      .run();
+    for (const bearer of [token, SECRET]) {
+      const res = await put({ app_url: "https://attacker.example", timezone: "Asia/Tokyo" }, asBearer(bearer));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ error: "session_required", key: "app_url" });
+      // All or nothing, and what it already is may be sent back.
+      expect(await env.DB.prepare("SELECT value FROM settings WHERE key = 'timezone'").first("value")).not.toBe("Asia/Tokyo");
+      expect((await put({ app_url: ORIGIN, timezone: "UTC" }, asBearer(bearer))).status).toBe(200);
+    }
+    expect(await stored()).toBe(ORIGIN);
+    expect((await put({ app_url: "https://moved.example" }, owner)).status).toBe(200);
+    expect(await stored()).toBe("https://moved.example");
+    await env.DB.prepare("DELETE FROM settings WHERE key = 'app_url'").run();
   });
 
   it("are rate limited per token", async () => {

@@ -7,7 +7,7 @@ When in doubt, watch live Worker logs:
 npx wrangler tail
 ```
 
-The **Diagnostics** view in the app (and the `scheduler_runs` table) records the
+**Settings > System** in the app (and the `scheduler_runs` table) records the
 result of each scheduled run, which is the fastest way to see what the checker
 is actually doing.
 
@@ -19,25 +19,28 @@ OpenPing checks monitors from a **Cron Trigger that fires every 12 minutes**
 - Confirm the Worker deployed successfully (`npm run deploy`) and the cron
   trigger shows up in the Cloudflare dashboard under **Workers → your worker →
   Triggers → Cron Triggers**.
-- Check **Diagnostics** / `scheduler_runs` for recent runs and errors. No rows
+- Check **Settings > System** / `scheduler_runs` for recent runs and errors. No rows
   at all usually means the trigger isn't firing or the deploy didn't include it.
 - Make sure the monitor is **enabled and not paused**, and that - for
   schedule-aware monitors - the current time is within its operating schedule.
   Outside scheduled hours a monitor shows `Scheduled off`, which is expected,
   not a failure.
 - Remember the cadence: with a 12-minute cron, a monitor is checked at most once
-  every 12 minutes. New monitors won't have data until the next run.
+  every 12 minutes. A new monitor is checked once as soon as you save it.
+- Running locally? The Cron Trigger doesn't fire there; [trigger it yourself](./INSTALL.md#local-development-quickstart).
 
 ## Notifications aren't being delivered
 
-- Open **Integrations** and look at each channel's **health** (last success /
+- Open **Alerts** and look at each channel's **health** (last success /
   last failure / last error are tracked per channel).
 - Delivery goes through an **outbox** (`notification_outbox`) with retries.
   A row stuck in `pending`/`failed` carries a `last_error` explaining why;
-  `dead` means it exhausted retries.
+  `dead` means it was given up on after a day of retries, and `suppressed` that
+  it was no longer worth sending (the monitor had already recovered, for example).
   Sent and dead rows are cleared 30 days after they finish.
-- **Email:** verify `RESEND_API_KEY` is set and your Resend sending
-  domain/sender is verified.
+- **Email:** with `RESEND_API_KEY` set, check that your Resend sending
+  domain/sender is verified; without it, that your domain is onboarded for
+  Cloudflare Email ([Install, "Email"](./INSTALL.md#email)).
 - **Slack, Teams, Discord, Telegram or webhook:** re-check the URL (or the
   Telegram bot token and chat id); use the channel's **Send test** button and
   read its error. [Alert channels](./ALERT_CHANNELS.md) lists the accepted URLs
@@ -48,7 +51,7 @@ OpenPing checks monitors from a **Cron Trigger that fires every 12 minutes**
 
 ## Web Push notifications don't arrive
 
-- Push needs **VAPID keys**. Either generate them in-app under **Integrations**,
+- Push needs **VAPID keys**. Either generate them in-app under **Alerts**,
   or set `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` as Worker
   secrets. Without them, push can't be sent.
 - The browser/device must have **granted notification permission** and the PWA
@@ -72,7 +75,7 @@ succeeds but you're rejected:
 - Update a Worker-secret override with `npx wrangler secret put ADMIN_GITHUB_LOGIN`.
   Ordinary `wrangler secret put` updates the deployed Worker directly and does not need a follow-up deploy.
 
-For email/magic-link sign-in, use the administrator email saved in setup or the `ADMIN_EMAIL` Worker-secret override, plus a working `RESEND_API_KEY`.
+For email/magic-link sign-in, use the administrator email saved in setup or the `ADMIN_EMAIL` Worker-secret override, plus working email ([Install, "Email"](./INSTALL.md#email)).
 
 ## Database errors / "no such table"
 
@@ -102,7 +105,8 @@ The first-run wizard requires:
 
 - A high-entropy `SETUP_TOKEN` Worker secret for access before an administrator can sign in.
 - A valid base64-encoded 32-byte `MASTER_KEY` Worker secret, otherwise you will see `master_key_required`.
-- **At least one admin identity** supplied through the wizard or a Worker-secret override (`ADMIN_GITHUB_LOGIN` or `ADMIN_EMAIL`), otherwise you will see `no_admin_configured`.
+- **A way to sign in that works**: a passkey made on the Administrator step, or having signed in once with GitHub or an email link.
+  With none of them you will see `no_admin_configured`; with only an untried GitHub username or email address, `sign_in_untested`.
 - A valid public app origin supplied through the wizard or `APP_URL`, otherwise you will see `app_url_required`.
 - A **timezone** chosen - otherwise `timezone_required`.
 
@@ -111,6 +115,18 @@ Configure channels and create monitors after setup finishes and you sign in.
 
 Once setup is complete it **locks**: the setup API returns `setup_locked` for unauthenticated requests, the setup token is no longer accepted, and further changes require signing in as the admin.
 This is intentional.
+
+## Setup is finished but you can't sign in
+
+No passkey, and GitHub or email sign-in doesn't work? Your old `SETUP_TOKEN` was used up when setup finished, so set a new one and create a passkey with it:
+
+```bash
+openssl rand -base64 32                  # copy the value it prints
+npx wrangler secret put SETUP_TOKEN      # and paste it here
+```
+
+Then open `/recover` on your address and enter the same value.
+It signs out every other device, and the token works once.
 
 ## Local dev won't start or behaves oddly
 
@@ -123,6 +139,6 @@ This is intentional.
 ## Still stuck?
 
 - `npx wrangler tail` for live logs.
-- Check the **Diagnostics** view / `scheduler_runs` for the last run's error.
+- Check **Settings > System** / `scheduler_runs` for the last run's error.
 - Open an issue with the failing behavior, your Node/Wrangler versions, and any
   relevant log lines.

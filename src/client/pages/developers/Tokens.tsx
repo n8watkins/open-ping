@@ -165,7 +165,7 @@ export default function TokensPage() {
               </button>
             </div>
             <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-              <code className="min-w-0 flex-1 overflow-x-auto rounded-md border border-line bg-canvas/70 px-3 py-2 font-mono text-[13px] whitespace-nowrap text-ink">
+              <code tabIndex={0} className="min-w-0 flex-1 overflow-x-auto rounded-md border border-line bg-canvas/70 px-3 py-2 font-mono text-[13px] whitespace-nowrap text-ink">
                 {revealed.token}
               </code>
               <CopyButton text={revealed.token} label="Copy token" className="self-start px-3 py-2 sm:self-auto" />

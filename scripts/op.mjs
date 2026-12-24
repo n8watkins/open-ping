@@ -474,9 +474,8 @@ export function weekdayText(days) {
 // The words src/shared/check-interval.ts uses (intervalReasonNote), for the
 // API's intervalReason: why a monitor runs slower or faster than it is set to.
 const INTERVAL_NOTES = {
-  plan_minimum: "your plan's fastest",
-  fast_monitor_limit: "over your plan's fast monitors",
   install_schedule: "this install's schedule",
+  run_capacity: "more monitors than one run can check",
 };
 
 /** "every minute", "every 12 minutes", "every hour", "every 2 hours". */
@@ -709,6 +708,7 @@ async function cmdMonitorsCreate({ api, out, flags, config }) {
   if (first) out.line(first);
   if (monitor.heartbeatToken) {
     out.line(`Ping URL (shown only now, store it securely): ${config.url}/hb/${monitor.heartbeatToken}`);
+    out.line(`Ping it from the job: curl -fsS -X POST ${config.url}/hb/${monitor.heartbeatToken}`);
   }
 }
 
@@ -931,8 +931,9 @@ async function cmdCategoriesList({ api, out, flags }) {
   out.line(table(categories, [["ID", (c) => c.id], ["NAME", (c) => c.name], ["SLUG", (c) => c.slug]]));
 }
 
-/** active / upcoming / ended, as the MCP list_maintenance tool reports it. */
+/** active / upcoming / ended, as the install says; worked out here (weekly windows in UTC) for an older one. */
 export function maintenanceStatus(w, now = Date.now()) {
+  if (w.status) return w.status;
   if (now >= w.endsAt) return "ended";
   if (!w.recurrence) return now >= w.startsAt ? "active" : "upcoming";
   if (now < w.startsAt) return "upcoming";
@@ -959,7 +960,7 @@ async function cmdMaintenanceList({ api, out, flags }) {
       ["SCOPE", (w) => (w.scope === "global" ? "all monitors" : w.monitorIds.join(","))],
       ["STARTS", (w) => fmtTime(w.startsAt)],
       ["ENDS", (w) => fmtTime(w.endsAt)],
-      ["REPEATS", (w) => (w.recurrence ? `weekly d${w.recurrence.weekday} ${w.recurrence.start} UTC ${w.recurrence.durationMinutes}m` : "")],
+      ["REPEATS", (w) => (w.recurrence ? `weekly d${w.recurrence.weekday} ${w.recurrence.start} ${w.recurrence.timezone ?? "UTC"} ${w.recurrence.durationMinutes}m` : "")],
     ]),
   );
 }
@@ -1054,9 +1055,7 @@ export function apiErrorMessage(method, path, status, data) {
     const issues = Array.isArray(data.issues)
       ? data.issues.slice(0, 8).map((i) => `${(i.path ?? []).join(".") || "(body)"}: ${i.message}`).join("; ")
       : "";
-    // A plan limit (OpenPing Hosted, HTTP 402) says where to upgrade.
-    const upgrade = typeof data.upgradeUrl === "string" ? `\n  Upgrade: ${data.upgradeUrl}` : "";
-    return `${head} ${data.error ?? ""}${data.message ? ` - ${data.message}` : ""}${issues ? `\n  ${issues}` : ""}${upgrade}`.trimEnd();
+    return `${head} ${data.error ?? ""}${data.message ? ` - ${data.message}` : ""}${issues ? `\n  ${issues}` : ""}`.trimEnd();
   }
   return `${head}${data ? `\n  ${String(data).slice(0, 300)}` : ""}`;
 }
@@ -1135,5 +1134,10 @@ export async function run(argv, io = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  // The reader went away (`op status | head`): stop quietly, like other commands.
+  process.stdout.on("error", (err) => {
+    if (err.code === "EPIPE") process.exit(0);
+    throw err;
+  });
   process.exitCode = await run(process.argv.slice(2));
 }

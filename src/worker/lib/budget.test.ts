@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CHECK_COST,
+  checksPerRun,
   NOTIFICATION_D1_COST,
   NOTIFICATION_RESERVE,
   PLAN_BUDGETS,
@@ -16,26 +17,27 @@ describe("planBudget", () => {
     expect(planBudget({ WORKERS_PLAN: "paid" }).plan).toBe("paid");
   });
 
-  it("uses the hosted budget in hosted mode, whatever WORKERS_PLAN says", () => {
-    expect(planBudget({ HOSTED_MODE: "1" }).plan).toBe("hosted");
-    expect(planBudget({ HOSTED_MODE: "1", WORKERS_PLAN: "free" }).plan).toBe("hosted");
-    expect(planBudget({ HOSTED_MODE: "true", WORKERS_PLAN: "paid" }).plan).toBe("paid");
-  });
-
-  it("keeps the hosted budget, D1 and fetches together, under the platform's 1,000 subrequests a run", () => {
-    expect(PLAN_BUDGETS.hosted.d1Queries + PLAN_BUDGETS.hosted.subrequests).toBeLessThan(1_000);
-  });
-
-  it("keeps the Free budget under Cloudflare's 50 per invocation", () => {
-    expect(PLAN_BUDGETS.free.d1Queries).toBeLessThan(50);
+  it("keeps the Free budget under Cloudflare's 1,000 queries and 50 fetches per invocation", () => {
+    expect(PLAN_BUDGETS.free.d1Queries).toBeLessThan(1_000);
     expect(PLAN_BUDGETS.free.subrequests).toBeLessThan(50);
   });
 });
 
+describe("checksPerRun", () => {
+  // scheduler-budget.test.ts checks that a real run manages exactly this many.
+  it("is what the fetches leave on Free, and the ceiling on Paid", () => {
+    expect(checksPerRun(PLAN_BUDGETS.free)).toBe(37);
+    expect(checksPerRun(PLAN_BUDGETS.paid)).toBe(200);
+  });
+});
+
+// Few enough queries that they, not the fetches, are what runs out.
+const FEW_QUERIES = { ...PLAN_BUDGETS.free, d1Queries: 49 };
+
 describe("RunBudget", () => {
   it("starts checks while their worst case fits beside the tail and notification reserves", () => {
     const usage = { d1: 1 };
-    const budget = new RunBudget(PLAN_BUDGETS.free, usage);
+    const budget = new RunBudget(FEW_QUERIES, usage);
     let started = 0;
     for (let t = budget.tryStartCheck(); t; t = budget.tryStartCheck()) {
       t.end(1);
@@ -44,8 +46,8 @@ describe("RunBudget", () => {
     // A check makes no D1 query of its own (its writes share the run's batch),
     // but keeps one for good, for retrying them if that batch fails.
     const kept = TAIL_RESERVE.d1 + NOTIFICATION_RESERVE * NOTIFICATION_D1_COST;
-    expect(1 + started * CHECK_COST.d1 + kept).toBeLessThanOrEqual(PLAN_BUDGETS.free.d1Queries);
-    expect(1 + (started + 1) * CHECK_COST.d1 + kept).toBeGreaterThan(PLAN_BUDGETS.free.d1Queries);
+    expect(1 + started * CHECK_COST.d1 + kept).toBeLessThanOrEqual(FEW_QUERIES.d1Queries);
+    expect(1 + (started + 1) * CHECK_COST.d1 + kept).toBeGreaterThan(FEW_QUERIES.d1Queries);
     // About three times the eight a Free run fitted when each check wrote on its own.
     expect(started).toBeGreaterThanOrEqual(24);
   });
@@ -96,13 +98,13 @@ describe("RunBudget", () => {
 
   it("keeps D1 room for every started check, and lets retries spend only what is left", () => {
     const usage = { d1: 1 };
-    const budget = new RunBudget(PLAN_BUDGETS.free, usage);
+    const budget = new RunBudget(FEW_QUERIES, usage);
     budget.tryStartCheck()!.end(1);
     // The ended check's query stays kept for its writes' retry.
     expect(budget.notificationAllowance(25)).toBe(
-      Math.floor((PLAN_BUDGETS.free.d1Queries - 1 - CHECK_COST.d1 - TAIL_RESERVE.d1) / NOTIFICATION_D1_COST),
+      Math.floor((FEW_QUERIES.d1Queries - 1 - CHECK_COST.d1 - TAIL_RESERVE.d1) / NOTIFICATION_D1_COST),
     );
-    usage.d1 = PLAN_BUDGETS.free.d1Queries - 3;
+    usage.d1 = FEW_QUERIES.d1Queries - 3;
     expect(budget.canSpendD1(1)).toBe(true);
     expect(budget.canSpendD1(2)).toBe(true);
     expect(budget.canSpendD1(3)).toBe(false);
@@ -146,7 +148,7 @@ describe("RunBudget", () => {
 
   it("only allows the notifications that fit", () => {
     const usage = { d1: 40 };
-    const budget = new RunBudget(PLAN_BUDGETS.free, usage);
+    const budget = new RunBudget(FEW_QUERIES, usage);
     expect(budget.notificationAllowance(25)).toBe(0);
     usage.d1 = 10;
     expect(budget.notificationAllowance(25)).toBeGreaterThan(0);

@@ -6,15 +6,14 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Check, Loader2, ArrowRight, ArrowLeft, Fingerprint, Plus } from "lucide-react";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { hostMatchesRpId, passkeyErrorMessage, passkeysSupported, registerPasskey } from "../lib/webauthn";
 import { defaultPasskeyName } from "../components/PasskeysCard";
 import { useBootstrap } from "../lib/bootstrap";
 import { Logo } from "../components/Logo";
 import { AddSecretHelp } from "../components/AddSecretHelp";
-import { HostedManagedScreen } from "../components/HostedManaged";
 import { cn } from "../lib/cn";
 
 interface SetupStatus {
@@ -69,30 +68,31 @@ function timezones(): string[] {
   return ["UTC", "America/New_York", "America/Los_Angeles", "Europe/London"];
 }
 
-/**
- * /setup: the first-run wizard. On OpenPing Hosted the platform sets the
- * install up, so the page says so instead (the API refuses the wizard too).
- */
-export default function Setup() {
-  const { status, me } = useBootstrap();
-  if (status?.hosted) {
-    return (
-      <HostedManagedScreen
-        title="There's nothing to set up"
-        action={
-          me?.authenticated
-            ? { label: "Go to the dashboard", to: "/" }
-            : { label: "Sign in with OpenPing Hosted", href: status.hosted.signInUrl }
-        }
-      >
-        <p>OpenPing Hosted set this OpenPing up for you, so it has no setup wizard or setup token.</p>
-      </HostedManagedScreen>
-    );
-  }
-  return <SetupWizard />;
+const TOO_MANY_ATTEMPTS = "Too many attempts. Give it a minute and try again.";
+
+/** What each field the wizard saves is called on screen, and what it accepts. */
+const FIELD_ERRORS: Record<string, string> = {
+  appUrl:
+    "Enter the address as https://your-domain, with nothing after it: no path such as /status. (http works only for localhost.)",
+  timezone: "Choose a timezone from the list.",
+  adminGithubLogin: "That isn't a valid GitHub username. Enter it without the @, or leave it empty.",
+  adminEmail: "That isn't a valid email address. Correct it, or leave it empty.",
+};
+
+/** Why a step couldn't be saved, in words that say what to change. */
+function saveError(cause: unknown): string {
+  // Anything but an answer from the server: the request didn't get through.
+  if (!(cause instanceof ApiError)) return "Could not save. Check your connection and try again.";
+  const issues = (cause.data as { issues?: Array<{ path?: unknown[] }> } | null)?.issues;
+  const field = issues?.map((issue) => String(issue.path?.at(-1) ?? "")).find((name) => FIELD_ERRORS[name]);
+  if (field) return FIELD_ERRORS[field]!;
+  if (cause.message === "setup_locked") return "Setup is already finished. Sign in to change anything.";
+  if (cause.message === "rate_limited") return TOO_MANY_ATTEMPTS;
+  return `Could not save (${cause.message}). Reload the page and try again.`;
 }
 
-function SetupWizard() {
+/** /setup: the first-run wizard. */
+export default function Setup() {
   const navigate = useNavigate();
   const {
     loading: bootstrapLoading,
@@ -149,7 +149,9 @@ function SetupWizard() {
             ? "That setup token is not valid."
             : code === "setup_token_not_configured"
               ? "SETUP_TOKEN is not configured on this deployment."
-              : "Could not load setup state.",
+              : code === "rate_limited"
+                ? TOO_MANY_ATTEMPTS
+                : "Could not load setup state.",
         );
       } finally {
         setLoading(false);
@@ -221,8 +223,8 @@ function SetupWizard() {
       setStatus(res.status);
       setDone(res.state.completedSteps);
       setStep(nextStep);
-    } catch {
-      setError("Could not save. Check your connection and try again.");
+    } catch (cause) {
+      setError(saveError(cause));
     } finally {
       setSaving(false);
     }
@@ -243,12 +245,18 @@ function SetupWizard() {
       const code = e instanceof Error ? e.message : "error";
       setError(
         code === "no_admin_configured"
-          ? "Create a passkey, or add a GitHub username or email address, before finishing."
+          ? "Create a passkey before finishing: go back to the Administrator step."
+          : code === "sign_in_untested"
+          ? "Create a passkey, or sign in once with GitHub or email, before finishing. Finishing locks this wizard, so OpenPing first checks that you can get back in."
+          : code === "app_url_required"
+          ? "Enter this installation's address in step 2 before finishing."
           : code === "timezone_required"
             ? "Select a timezone before finishing."
             : code === "master_key_required"
               ? "Configure a valid 32-byte MASTER_KEY before finishing setup."
-              : "Could not complete setup.",
+              : code === "rate_limited"
+                ? TOO_MANY_ATTEMPTS
+                : "Could not complete setup.",
       );
     } finally {
       setSaving(false);
@@ -379,6 +387,7 @@ function SetupWizard() {
             onCreatePasskey={() => void createPasskey()}
             creatingPasskey={creatingPasskey}
             passkeyError={passkeyError}
+            signedIn={!!me?.authenticated}
           />
 
           {error && (
@@ -448,6 +457,8 @@ interface BodyProps {
   onCreatePasskey: () => void;
   creatingPasskey: boolean;
   passkeyError: string | null;
+  /** Signed in already, which proves GitHub or email sign-in works. */
+  signedIn: boolean;
 }
 
 function StepBody(p: BodyProps) {
@@ -500,7 +511,7 @@ function StepBody(p: BodyProps) {
       return (
         <Section
           title="Administrator"
-          desc="OpenPing has one administrator: you. A passkey is enough to sign in; add GitHub or an email address if you want another way in."
+          desc="OpenPing has one administrator: you. A passkey is all you need; add GitHub or an email address if you want another way in."
         >
           <PasskeyStep {...p} />
           <div className="my-5 flex items-center gap-3 text-xs text-ink-faint">
@@ -536,31 +547,48 @@ function StepBody(p: BodyProps) {
           <p className="mt-1.5 text-xs text-ink-faint">Email sign-in also needs email set up (Cloudflare Email Service, or RESEND_API_KEY).</p>
         </Section>
       );
-    case "finish":
+    case "finish": {
+      const hasPasskey = (p.status?.passkeyCount ?? 0) > 0;
+      const canSignIn = hasPasskey || p.signedIn;
+      const other = p.status?.githubAdminConfigured || p.status?.emailAdminConfigured;
       return (
-        <Section title="You're all set" desc="Finish setup to start using OpenPing.">
+        <Section
+          title={canSignIn ? "You're all set" : "One thing left"}
+          desc={
+            canSignIn
+              ? "Finish setup to start using OpenPing."
+              : "Finishing locks this wizard, so first make sure you can sign in."
+          }
+        >
           <ul className="space-y-2 text-sm text-ink-muted">
             <Ready ok={!!p.status?.timezone || !!p.timezone} label={`Timezone: ${p.timezone}`} />
             <Ready
-              ok={
-                (p.status?.passkeyCount ?? 0) > 0 ||
-                p.status?.githubAdminConfigured ||
-                p.status?.emailAdminConfigured ||
-                !!p.adminGithubLogin ||
-                !!p.adminEmail
-              }
-              label={
-                (p.status?.passkeyCount ?? 0) > 0 ? "Passkey created for sign-in" : "Administrator identity recorded"
-              }
+              ok={canSignIn}
+              label={hasPasskey ? "Passkey created for sign-in" : p.signedIn ? "You're signed in" : "No working sign-in yet"}
             />
           </ul>
+          {!canSignIn && (
+            <p className="mt-5 rounded-lg border border-degraded/40 bg-degraded/10 px-3 py-2 text-sm text-ink">
+              Go back to the Administrator step and create a passkey.
+              {other && (
+                <>
+                  {" "}
+                  Or{" "}
+                  <Link to="/login" className="font-semibold underline underline-offset-4">
+                    sign in with GitHub or email
+                  </Link>{" "}
+                  once to prove it works; you come back here to finish.
+                </>
+              )}
+            </p>
+          )}
           <p className="mt-5 rounded-lg border border-line bg-surface-2/50 px-3 py-2 text-sm text-ink-muted">
-            After signing in, create your first monitor from Monitoring and add
-            email, push, Slack, Teams, Discord, Telegram or webhook delivery under Integrations &amp;
-            API.
+            After signing in, create your first monitor under Monitors, and add
+            email, push, Slack, Teams, Discord, Telegram or webhook delivery under Alerts.
           </p>
         </Section>
       );
+    }
     default:
       return null;
   }

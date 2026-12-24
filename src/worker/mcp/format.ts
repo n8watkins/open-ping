@@ -1,11 +1,9 @@
 import { DateTime } from "luxon";
-import type { MonitorRecord } from "../db/monitors";
-import { redactMonitor } from "../routes/monitors";
 
 /**
- * Output helpers for the MCP tools: ISO times in the install's timezone,
- * stricter-than-the-API monitor redaction, and the text + structured result
- * shape every tool returns. Pure, so they are unit-tested without D1.
+ * Output helpers for the MCP tools: ISO times in the install's timezone, and
+ * the text + structured result shape every tool returns. Pure, so they are
+ * unit-tested without D1.
  */
 
 /** A tool result: compact text for the model plus the same data as JSON. */
@@ -50,30 +48,6 @@ export function withIsoTimes<T>(value: T, zone: string): T {
     return v;
   };
   return walk(value) as T;
-}
-
-/**
- * A monitor safe to hand to a model. Starts from the REST API's
- * {@link redactMonitor} (auth password and token, heartbeat secret and
- * heartbeat token blanked) and also blanks every custom header value and drops
- * the request body, as backups do: they often carry API keys or session
- * cookies, and tool output leaves the install for the model provider.
- * Updates never round-trip through this view, so nothing is lost.
- */
-export function redactMonitorForMcp(m: MonitorRecord): MonitorRecord {
-  const redacted = redactMonitor(m);
-  const config = { ...(redacted.config as Record<string, unknown>) };
-  if (Array.isArray(config.headers)) {
-    config.headers = (config.headers as { name?: unknown }[]).map((h) => ({
-      name: typeof h?.name === "string" ? h.name : "",
-      value: "",
-    }));
-  }
-  if (typeof config.body === "string") {
-    delete config.body;
-    config.bodySet = true;
-  }
-  return { ...redacted, config: config as MonitorRecord["config"] };
 }
 
 /** Success result: `text` for the model, `data` (ISO-timed) as structured content. */

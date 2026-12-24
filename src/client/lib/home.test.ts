@@ -28,6 +28,14 @@ describe("rootView", () => {
     expect(rootView({ loading: false, me: guest, status: { ...base, homePage: "status" } })).toBe("status");
   });
 
+  it("opens setup on a new install, unless its home is the marketing page", () => {
+    const fresh = { ...base, setupComplete: false };
+    const guest = { authenticated: false };
+    expect(rootView({ loading: false, me: guest, status: { ...fresh, homePage: "status" } })).toBe("setup");
+    expect(rootView({ loading: false, me: guest, status: fresh })).toBe("setup");
+    expect(rootView({ loading: false, me: guest, status: { ...fresh, homePage: "landing" } })).toBe("landing");
+  });
+
   it("falls back to the install's status page when the server didn't say", () => {
     // An older Worker without the field, or a failed bootstrap fetch.
     expect(rootView({ loading: false, me: { authenticated: false }, status: base })).toBe("status");

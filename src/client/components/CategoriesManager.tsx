@@ -1,3 +1,4 @@
+import { useFocusFirstField, useFocusReturn } from "../lib/useFormFocus";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Loader2, Plus, Pencil, Trash2, X, Tags } from "lucide-react";
 import { useFetch } from "../lib/useFetch";
@@ -62,6 +63,7 @@ export function CategoriesManager() {
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
+  const focusRoot = useFocusReturn<HTMLDivElement>(adding ? "new" : editingId);
 
   // Gone at once with an Undo toast; its monitors are un-assigned only once the toast closes.
   function remove(cat: Category) {
@@ -75,92 +77,95 @@ export function CategoriesManager() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Categories</CardTitle>
-        {!adding && (
-          <button
-            type="button"
-            onClick={() => {
-              setAdding(true);
-              setEditingId(null);
-            }}
-            className="inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-canvas transition-colors hover:bg-accent-hover"
-          >
-            <Plus className="size-4" />
-            New category
-          </button>
-        )}
-      </CardHeader>
-
-      <p className="-mt-1 mb-3 text-sm text-ink-muted">
-        Group monitors into categories to build per-category status pages.
-      </p>
-
-      {adding && (
-        <div className="mb-4">
-          <CategoryForm
-            existing={null}
-            csrf={csrf ?? undefined}
-            onSaved={() => {
-              setAdding(false);
-              void reload();
-            }}
-            onCancel={() => setAdding(false)}
-          />
-        </div>
-      )}
-
-      {rowError && (
-        <p className="mb-3 rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down">
-          {rowError}
-        </p>
-      )}
-
-      {loading && !data ? (
-        <div className="grid place-items-center py-10">
-          <Loader2 className="size-5 animate-spin text-ink-faint" />
-        </div>
-      ) : error ? (
-        <p className="rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down">
-          Could not load categories: {error}
-        </p>
-      ) : categories.length === 0 && !adding ? (
-        <EmptyState
-          icon={<Tags className="size-6 text-accent" />}
-          title="No categories yet"
-          description="Create a category to organize monitors and drive focused status pages."
-        />
-      ) : (
-        <div className="divide-y divide-line overflow-hidden rounded-lg border border-line">
-          {categories.map((c) =>
-            editingId === c.id ? (
-              <div key={c.id} className="p-3">
-                <CategoryForm
-                  existing={c}
-                  csrf={csrf ?? undefined}
-                  onSaved={() => {
-                    setEditingId(null);
-                    void reload();
-                  }}
-                  onCancel={() => setEditingId(null)}
-                />
-              </div>
-            ) : (
-              <CategoryRow
-                key={c.id}
-                category={c}
-                onEdit={() => {
-                  setEditingId(c.id);
-                  setAdding(false);
-                }}
-                onDelete={() => remove(c)}
-              />
-            ),
+    <div ref={focusRoot}>
+      <Card>
+        <CardHeader>
+          <CardTitle as="h2">Categories</CardTitle>
+          {!adding && (
+            <button
+              type="button"
+              data-opens="new"
+              onClick={() => {
+                setAdding(true);
+                setEditingId(null);
+              }}
+              className="inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-canvas transition-colors hover:bg-accent-hover"
+            >
+              <Plus className="size-4" />
+              New category
+            </button>
           )}
-        </div>
-      )}
-    </Card>
+        </CardHeader>
+
+        <p className="-mt-1 mb-3 text-sm text-ink-muted">
+          Group monitors into categories to build per-category status pages.
+        </p>
+
+        {adding && (
+          <div className="mb-4">
+            <CategoryForm
+              existing={null}
+              csrf={csrf ?? undefined}
+              onSaved={() => {
+                setAdding(false);
+                void reload();
+              }}
+              onCancel={() => setAdding(false)}
+            />
+          </div>
+        )}
+
+        {rowError && (
+          <p className="mb-3 rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down">
+            {rowError}
+          </p>
+        )}
+
+        {loading && !data ? (
+          <div className="grid place-items-center py-10">
+            <Loader2 className="size-5 animate-spin text-ink-faint" />
+          </div>
+        ) : error ? (
+          <p className="rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down">
+            Could not load categories: {error}
+          </p>
+        ) : categories.length === 0 && !adding ? (
+          <EmptyState
+            icon={<Tags className="size-6 text-accent" />}
+            title="No categories yet"
+            description="Create a category to organize monitors and drive focused status pages."
+          />
+        ) : (
+          <div className="divide-y divide-line overflow-hidden rounded-lg border border-line">
+            {categories.map((c) =>
+              editingId === c.id ? (
+                <div key={c.id} className="p-3">
+                  <CategoryForm
+                    existing={c}
+                    csrf={csrf ?? undefined}
+                    onSaved={() => {
+                      setEditingId(null);
+                      void reload();
+                    }}
+                    onCancel={() => setEditingId(null)}
+                  />
+                </div>
+              ) : (
+                <CategoryRow
+                  key={c.id}
+                  category={c}
+                  onEdit={() => {
+                    setEditingId(c.id);
+                    setAdding(false);
+                  }}
+                  onDelete={() => remove(c)}
+                />
+              ),
+            )}
+          </div>
+        )}
+      </Card>
+    </div>
   );
 }
 
@@ -191,9 +196,11 @@ function CategoryRow({
         )}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <IconButton title={`Edit ${category.name}`} onClick={onEdit}>
-          <Pencil className="size-4" />
-        </IconButton>
+        <span data-opens={category.id} className="contents">
+          <IconButton title={`Edit ${category.name}`} onClick={onEdit}>
+            <Pencil className="size-4" />
+          </IconButton>
+        </span>
         <IconButton title={`Delete ${category.name}`} onClick={onDelete} danger>
           <Trash2 className="size-4" />
         </IconButton>
@@ -218,6 +225,7 @@ function CategoryForm({
   onCancel: () => void;
 }) {
   const isEdit = existing != null;
+  const formRef = useFocusFirstField<HTMLFormElement>();
   const [name, setName] = useState(existing?.name ?? "");
   const [slug, setSlug] = useState(existing?.slug ?? "");
   const [description, setDescription] = useState(existing?.description ?? "");
@@ -271,13 +279,14 @@ function CategoryForm({
 
   return (
     <form
+      ref={formRef}
       onSubmit={submit}
       className="space-y-3 rounded-lg border border-line bg-surface-2/40 p-4"
     >
       <div className="flex items-center justify-between">
-        <h4 className="text-sm font-medium">
+        <h3 className="text-sm font-medium">
           {isEdit ? "Edit category" : "New category"}
-        </h4>
+        </h3>
         <button
           type="button"
           onClick={onCancel}

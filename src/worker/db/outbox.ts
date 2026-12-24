@@ -7,7 +7,8 @@ import { decryptValue, encryptValue, isCiphertext } from "../lib/crypto";
  * first written here as a durable, per-channel delivery record, then drained by
  * the scheduler. Each row tracks its own `status`, `attempts` and
  * `next_attempt_at`, so a flaky channel retries independently of the others and
- * is eventually parked as `dead` once it exhausts `maxAttempts`.
+ * is eventually parked as `dead` once it exhausts `maxAttempts` (the
+ * dispatcher keeps trying a failing provider for a day).
  *
  * Idempotency is enforced by the UNIQUE `event_key`: re-enqueuing the same key
  * (e.g. a scheduler that re-runs after a crash) is a no-op via
@@ -167,19 +168,72 @@ export async function enqueueStatements(env: Env, entries: NewOutboxEntry[]): Pr
 }
 
 /**
- * Claim up to `limit` records that are due for delivery: those `pending` (never
- * tried) or `failed` (awaiting retry) whose `next_attempt_at` has arrived.
- * Oldest-due first so retries don't starve. Note this reads but does not lock -
- * single-drain serialization is the caller's concern (the scheduler lock).
+ * Up to `limit` records due for delivery: those `pending` (never tried) or
+ * `failed` (awaiting retry) whose `next_attempt_at` has arrived. Each
+ * destination takes turns (its oldest first), so a broken channel with a long
+ * backlog can't crowd out the alerts of the ones that work. This reads but
+ * doesn't lock: each delivery is held right before it is sent (holdForDelivery).
+ * A statement, for a caller that batches it with other work.
  */
-/** The due-deliveries query (for a caller that batches it with other work). */
 export function claimDueStatement(env: Env, now: number, limit: number): D1PreparedStatement {
   return env.DB.prepare(
-    `SELECT * FROM notification_outbox
-      WHERE status IN ('pending', 'failed') AND next_attempt_at <= ?
-      ORDER BY next_attempt_at
-      LIMIT ?`,
+    `SELECT o.* FROM (
+       SELECT id, ROW_NUMBER() OVER (
+                PARTITION BY channel_type, channel_id, target ORDER BY next_attempt_at, created_at, rowid) AS turn
+         FROM notification_outbox
+        WHERE status IN ('pending', 'failed') AND next_attempt_at <= ?
+     ) d JOIN notification_outbox o ON o.id = d.id
+      ORDER BY d.turn, o.next_attempt_at, o.created_at, o.rowid LIMIT ?`,
   ).bind(now, limit);
+}
+
+/**
+ * How long a record being sent is held back from any other delivery pass:
+ * longer than the 15 minutes Cloudflare lets a cron run live, so a pass that is
+ * still sending can never have its alert sent again by the next one. Marking it
+ * sent or failed ends the hold; if the pass died, it is tried again after it.
+ */
+export const DELIVERY_HOLD_MS = 16 * 60_000;
+
+/**
+ * Holds the records of one delivery for the pass about to send it, all of them
+ * or none. False when another pass got to one of them since they were claimed
+ * at `now`: leave them to it. Only what is really being sent is written, so a
+ * dead channel's backlog costs no writes while it waits.
+ */
+export async function holdForDelivery(env: Env, target: OutboxIds, now: number): Promise<boolean> {
+  const ids = typeof target === "string" ? [target] : target.ids;
+  const free = `id IN (SELECT value FROM json_each(?1)) AND status IN ('pending', 'failed') AND next_attempt_at <= ?2`;
+  const { results } = await env.DB.prepare(
+    `UPDATE notification_outbox SET next_attempt_at = ?3
+      WHERE ${free} AND (SELECT COUNT(*) FROM notification_outbox WHERE ${free}) = ?4
+      RETURNING id`,
+  )
+    .bind(JSON.stringify(ids), now, Date.now() + DELIVERY_HOLD_MS, ids.length)
+    .all();
+  return (results ?? []).length > 0;
+}
+
+/**
+ * Drops "it's down" alerts that failed to send and are out of date: the same
+ * destination already has the recovery that came after. Without this a delayed
+ * down alert could arrive after "recovered" and read as a new outage. Run it
+ * right before a claim.
+ */
+export function supersedeStaleStatement(env: Env, now: number): D1PreparedStatement {
+  return env.DB.prepare(
+    `UPDATE notification_outbox
+        SET status = 'suppressed', last_error = 'recovered_before_delivery', updated_at = ?
+      WHERE status = 'failed' AND attempts > 0
+        AND event_type IN ('down', 'heartbeat_missed', 'flapping')
+        AND EXISTS (SELECT 1 FROM notification_outbox r
+                     WHERE r.monitor_id = notification_outbox.monitor_id
+                       AND r.event_type = 'recovered'
+                       AND r.channel_type = notification_outbox.channel_type
+                       AND r.channel_id IS notification_outbox.channel_id
+                       AND r.target IS notification_outbox.target
+                       AND r.created_at >= notification_outbox.created_at)`,
+  ).bind(now);
 }
 
 /**
@@ -212,8 +266,8 @@ export async function claimDue(
   now: number,
   limit: number,
 ): Promise<OutboxEntry[]> {
-  const { results } = await claimDueStatement(env, now, limit).all<OutboxRow>();
-  return outboxEntriesFromRows(env, results ?? []);
+  const res = await env.DB.batch<OutboxRow>([supersedeStaleStatement(env, now), claimDueStatement(env, now, limit)]);
+  return outboxEntriesFromRows(env, res[1]?.results ?? []);
 }
 
 /**
@@ -318,7 +372,7 @@ export async function markFailed(
 
 /**
  * Put a delivery off until `until` without counting an attempt: the sender
- * can't take it before then (OpenPing Hosted's mail over its daily cap,
+ * can't take it before then (a mail transport over its daily cap,
  * notifications/mail.ts), so trying sooner, or giving up after the usual
  * attempts, would only lose the alert. Like markFailed, it never touches a
  * terminal row.

@@ -16,6 +16,9 @@ interface ApiOptions extends Omit<RequestInit, "body"> {
   csrf?: string;
 }
 
+/** What to say for the server's bare "internal": it names no cause a person could act on. */
+const SERVER_ERROR = "OpenPing ran into a problem on the server. Try again in a moment.";
+
 /** Thin JSON fetch wrapper: same-origin credentials, JSON in/out, typed errors. */
 export async function api<T = unknown>(
   path: string,
@@ -54,6 +57,9 @@ export async function api<T = unknown>(
       data && typeof data === "object" && "error" in data
         ? String((data as { error: unknown }).error)
         : "";
+    if (serverError === "internal") {
+      throw new ApiError(res.status, SERVER_ERROR, { message: SERVER_ERROR, ...(data as object) });
+    }
     throw new ApiError(res.status, serverError || `HTTP ${res.status}`, data);
   }
   return data as T;

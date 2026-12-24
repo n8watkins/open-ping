@@ -1,9 +1,9 @@
 import type { Env } from "../types";
 import { newId, randomToken, sha256hex } from "../lib/ids";
-import { encryptConfig, decryptConfig, mergeSecrets } from "../lib/secret-config";
+import { encryptConfig, decryptConfig } from "../lib/secret-config";
 import { MONITOR_TYPES, type MonitorType } from "../../shared/states";
 import { intervalSecondsOf } from "../../shared/schemas";
-import type { FastCandidate } from "../../shared/check-interval";
+import type { IntervalCandidate } from "../lib/cadence";
 import type {
   Assertion,
   ConfirmFailures,
@@ -169,18 +169,17 @@ export async function listMonitors(env: Env): Promise<MonitorRecord[]> {
 }
 
 /**
- * What effectiveIntervals needs of every monitor (lib/monitor-intervals.ts),
+ * What shownIntervals needs of every monitor (lib/monitor-intervals.ts),
  * without reading or decrypting their configs.
  */
-export async function listIntervalCandidates(env: Env): Promise<FastCandidate[]> {
+export async function listIntervalCandidates(env: Env): Promise<IntervalCandidate[]> {
   const res = await env.DB.prepare(
-    "SELECT id, type, interval_seconds, created_at, paused, enabled FROM monitors",
-  ).all<{ id: string; type: string; interval_seconds: number; created_at: number; paused: number; enabled: number }>();
+    "SELECT id, type, interval_seconds, paused, enabled FROM monitors",
+  ).all<{ id: string; type: string; interval_seconds: number; paused: number; enabled: number }>();
   return (res.results ?? []).map((r) => ({
     id: r.id,
     type: r.type,
     intervalSeconds: r.interval_seconds,
-    createdAt: r.created_at,
     paused: r.paused === 1,
     enabled: r.enabled === 1,
   }));
@@ -248,12 +247,21 @@ export async function rotateHeartbeatToken(
   return result.meta.changes > 0 ? rawToken : null;
 }
 
-export async function createMonitor(
+/**
+ * The writes that create a monitor, for a caller that batches them. All of them
+ * must run in one transaction (one `batch`): a monitor without its
+ * monitor_state row would be permanently un-checkable, because every other code
+ * path only UPDATEs monitor_state (0 rows when absent). `heartbeatToken` is a
+ * heartbeat's raw ingestion token, which D1 stores only as a hash: it can't be
+ * read again later. Monitors are listed in the order of `now`, so give each of
+ * several its own.
+ */
+export async function createMonitorStatements(
   env: Env,
   input: CreateMonitorInput,
-): Promise<MonitorRecord> {
+  { now = Date.now(), paused = false }: { now?: number; paused?: boolean } = {},
+): Promise<{ id: string; heartbeatToken: string | null; statements: D1PreparedStatement[] }> {
   const id = newId("mon");
-  const now = Date.now();
   const heartbeatToken = input.type === "heartbeat" ? randomToken(18) : null;
   const heartbeatTokenHash = heartbeatToken
     ? await sha256hex(heartbeatToken)
@@ -268,11 +276,7 @@ export async function createMonitor(
     input.config as Record<string, unknown>,
   );
 
-  // Both inserts run as one transaction (like deleteMonitor): a failure of
-  // either rolls back both, so a monitor can never exist without its
-  // monitor_state row. An orphaned monitor would be permanently un-checkable -
-  // every other code path only UPDATEs monitor_state (0 rows when absent).
-  await env.DB.batch([
+  const statements = [
     env.DB.prepare(
       `INSERT INTO monitors (
          id, type, name, enabled, paused, interval_seconds, grace_seconds, confirm_failures,
@@ -284,7 +288,7 @@ export async function createMonitor(
       input.type,
       input.name,
       input.enabled ? 1 : 0,
-      0,
+      paused ? 1 : 0,
       intervalSeconds,
       graceSeconds,
       input.confirmFailures,
@@ -306,7 +310,16 @@ export async function createMonitor(
          consecutive_successes, next_check_at, updated_at
        ) VALUES (?, 'unknown', ?, 0, 0, ?, ?)`,
     ).bind(id, now, now, now),
-  ]);
+  ];
+  return { id, heartbeatToken, statements };
+}
+
+export async function createMonitor(
+  env: Env,
+  input: CreateMonitorInput,
+): Promise<MonitorRecord> {
+  const { id, heartbeatToken, statements } = await createMonitorStatements(env, input);
+  await env.DB.batch(statements);
 
   const created = await getMonitor(env, id);
   if (!created) throw new Error("createMonitor: failed to read back inserted row");
@@ -316,6 +329,11 @@ export async function createMonitor(
   return created;
 }
 
+/**
+ * Replace a monitor's settings; null when there is no such monitor. The config
+ * is stored exactly as given: the caller has already filled in the credentials
+ * an edit left unchanged (`keepStoredSecrets`, routes/monitors.ts).
+ */
 export async function updateMonitor(
   env: Env,
   id: string,
@@ -329,16 +347,15 @@ export async function updateMonitor(
   const graceSeconds =
     input.type === "heartbeat" ? input.config.graceSeconds : null;
   const assertions = input.type === "http" ? input.assertions : null;
-  // Preserve secrets the client redacted (sent empty), then encrypt at rest.
-  const merged = mergeSecrets(
+  const storedConfig = await encryptConfig(
+    env,
+    input.type,
     input.config as Record<string, unknown>,
-    existing.config as Record<string, unknown>,
   );
-  const storedConfig = await encryptConfig(env, input.type, merged);
 
   // Full replace of mutable fields; id, heartbeat_token, created_at and
   // sort_order are preserved (type is immutable, enforced at the route layer).
-  await env.DB.prepare(
+  const update = env.DB.prepare(
     `UPDATE monitors SET
        name = ?, enabled = ?, interval_seconds = ?, grace_seconds = ?, confirm_failures = ?,
        config = ?, schedule = ?, assertions = ?, notify = ?, public = ?,
@@ -359,8 +376,9 @@ export async function updateMonitor(
       input.categoryId ?? null,
       now,
       id,
-    )
-    .run();
+    );
+  const comesBackOn = input.type === "heartbeat" && !existing.enabled && input.enabled;
+  await env.DB.batch([update, ...(comesBackOn ? [restartHeartbeatStatement(env, id, now)] : [])]);
 
   return getMonitor(env, id);
 }
@@ -372,12 +390,23 @@ export async function setPaused(
 ): Promise<MonitorRecord | null> {
   const existing = await getMonitor(env, id);
   if (!existing) return null;
-  await env.DB.prepare(
-    "UPDATE monitors SET paused = ?, updated_at = ? WHERE id = ?",
-  )
-    .bind(paused ? 1 : 0, Date.now(), id)
-    .run();
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE monitors SET paused = ?, updated_at = ? WHERE id = ?").bind(paused ? 1 : 0, now, id),
+    ...(existing.paused && !paused && existing.type === "heartbeat" ? [restartHeartbeatStatement(env, id, now)] : []),
+  ]);
   return getMonitor(env, id);
+}
+
+/**
+ * Give a heartbeat monitor that comes back on (resumed, or enabled again) a
+ * whole interval from now to ping: no beat was expected while it was off, so
+ * its last one says nothing about whether the job runs.
+ */
+function restartHeartbeatStatement(env: Env, id: string, now: number): D1PreparedStatement {
+  return env.DB.prepare(
+    "UPDATE monitor_state SET last_beat_at = ?, updated_at = ? WHERE monitor_id = ? AND last_beat_at IS NOT NULL",
+  ).bind(now, now, id);
 }
 
 export async function deleteMonitor(env: Env, id: string): Promise<void> {

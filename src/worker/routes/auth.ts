@@ -1,12 +1,13 @@
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { AppEnv } from "../types";
-import { randomToken, sha256hex } from "../lib/ids";
+import { randomToken } from "../lib/ids";
 import { isAllowedGithubLogin } from "../lib/admin";
 import { createSession } from "../lib/sessions";
 import { timingSafeEqual } from "../lib/timing";
 import { appOrigin } from "../lib/app-origin";
-import { hitRateLimit } from "../db/rate-limit";
+import { allowPublicCaller, PUBLIC_LIMIT_RETRY_SECONDS } from "../lib/public-limit";
+import { openState, signState } from "../lib/signed-state";
 import { homePage } from "../lib/home-page";
 import { countEvent } from "./events";
 import { afterSignInPath, appSignInPending } from "./app-signin";
@@ -26,7 +27,8 @@ const STATE_COOKIE = "op_oauth_state";
 const UA = "OpenPing";
 const OAUTH_PER_IP_LIMIT = 20;
 const OAUTH_GLOBAL_LIMIT = 500;
-const UNKNOWN_IP = "unknown";
+/** What the `state` is signed for (lib/signed-state.ts). */
+const STATE_PURPOSE = "oauth_state";
 
 /** The configured OAuth origin, falling back to the request URL (lib/app-origin.ts). */
 const baseUrl = appOrigin;
@@ -45,30 +47,19 @@ auth.get("/github/start", async (c) => {
   const base = await baseUrl(c);
   if (!c.env.GITHUB_CLIENT_ID) return loginRedirect(c, base, "github_not_configured");
 
-  const ip = c.req.header("cf-connecting-ip") ?? UNKNOWN_IP;
-  const ipHit = await hitRateLimit(c.env, `oauth:ip:${ip}`, OAUTH_PER_IP_LIMIT);
-  if (!ipHit.allowed) {
-    c.header("Retry-After", String(ipHit.retryAfterSeconds));
-    return loginRedirect(c, base, "rate_limited");
-  }
-  const globalHit = await hitRateLimit(c.env, "oauth:global", OAUTH_GLOBAL_LIMIT);
-  if (!globalHit.allowed) {
-    c.header("Retry-After", String(globalHit.retryAfterSeconds));
+  if (!(await allowPublicCaller(c.env, "oauth", c.req.header("cf-connecting-ip"), OAUTH_PER_IP_LIMIT, OAUTH_GLOBAL_LIMIT))) {
+    c.header("Retry-After", String(PUBLIC_LIMIT_RETRY_SECONDS));
     return loginRedirect(c, base, "rate_limited");
   }
 
-  // The `state` is single-use and server-validated on callback, AND bound to the
-  // initiating browser via a matching HttpOnly cookie (double-submit). The
-  // callback requires both the server row and the cookie to match the returned
-  // `state`, so an attacker who can't read the victim's cookie can't forge a
-  // login-CSRF / fixation flow. (The single-admin allowlist already bounds the
-  // blast radius, but this closes the gap properly.)
-  const state = randomToken(24);
-  await c.env.DB.prepare(
-    `INSERT INTO auth_tokens (id, kind, data, created_at, expires_at) VALUES (?, 'oauth_state', ?, ?, ?)`,
-  )
-    .bind(await sha256hex(state), JSON.stringify({}), Date.now(), Date.now() + STATE_TTL_MS)
-    .run();
+  // The `state` is signed by this install and expires, AND is bound to the
+  // initiating browser via a matching HttpOnly cookie (double-submit), which
+  // the callback clears. The callback requires a valid signature and the cookie
+  // to match the returned `state`, so an attacker who can't read the victim's
+  // cookie can't forge a login-CSRF / fixation flow. Not a database row: anyone
+  // can call this, so it must not write (lib/public-limit.ts). GitHub's `code`
+  // works once, so a repeated callback gets nowhere.
+  const state = await signState(c.env, STATE_PURPOSE, randomToken(24), STATE_TTL_MS);
   setCookie(c, STATE_COOKIE, state, {
     httpOnly: true,
     secure: true,
@@ -109,17 +100,9 @@ auth.get("/github/callback", async (c) => {
     return loginRedirect(c, base, "state_missing");
   }
 
-  // Validate + consume single-use state.
-  const stateId = await sha256hex(state);
-  const stateRow = await c.env.DB.prepare(
-    `SELECT id, expires_at, used_at FROM auth_tokens WHERE id = ? AND kind = 'oauth_state'`,
-  )
-    .bind(stateId)
-    .first<{ id: string; expires_at: number; used_at: number | null }>();
-  await c.env.DB.prepare(`DELETE FROM auth_tokens WHERE id = ?`).bind(stateId).run();
-  if (!stateRow || stateRow.used_at || stateRow.expires_at <= Date.now()) {
-    // Server-side state row gone/used/expired: usually the 10-min TTL lapsed
-    // while the user sat on GitHub's authorize/2FA screen.
+  if ((await openState(c.env, STATE_PURPOSE, state)) === null) {
+    // Expired (usually the 10-min TTL lapsed while the user sat on GitHub's
+    // authorize/2FA screen) or not signed by this install.
     return loginRedirect(c, base, "state_expired");
   }
 
@@ -158,7 +141,7 @@ auth.get("/github/callback", async (c) => {
 
   if (!(await isAllowedGithubLogin(c.env, login))) {
     // On the canonical install, count visitors who tried to sign in here
-    // thinking it was an account (docs/LANDING_AND_LOGIN_PLAN.md, item 1.5).
+    // thinking it was an account.
     if (homePage(c.env) === "landing") await countEvent(c.env, "signin_not_admin").catch(() => {});
     return loginRedirect(c, base, "not_authorized");
   }

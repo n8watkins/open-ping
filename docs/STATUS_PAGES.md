@@ -10,6 +10,7 @@ At a glance:
 - A monitor can belong to one **category** and be flagged to show on public pages.
 - A **status page** picks which monitors it shows (all public monitors, the public monitors in chosen categories, or a hand-picked list).
 - The single **default page** is served at `/status`; every other page gets its own slug at `/status/:slug`.
+- On a new install the default page is **off**, so `/` and `/status` say there is no public status page. Turn it on under **Status pages**, or with `op pages update sp_default --enable`.
 - Each page (default or not) can be embedded as a [widget or SVG badge](./WIDGET.md) scoped with `?slug=`.
 
 ---
@@ -129,6 +130,15 @@ A new monitor shows **Unknown** until its first check, and its uptime reads **No
 Services without a state (never checked, warming up or paused) never count toward the banner, so they can't make a page read "All systems operational".
 A page where every service is still waiting says **Waiting for the first checks**.
 In the public feed such a service has `"uptime90d": null`, and a page of them has `"overall": "awaiting_data"` (the badge reads "no data yet").
+
+---
+
+## When monitoring itself has stopped
+
+If no run has finished for 40 minutes (three missed runs), the page can't know whether services still work, so the banner reads **Monitoring is delayed** instead of **All systems operational**.
+The public feed then has `"overall": "delayed"`, and the badge reads "monitoring delayed".
+An outage that is already known, active maintenance and off-hours keep their own banners.
+The app says the same on the Overview, and `GET /api/health` has `"monitoringDelayed": true`, so an outside uptime check can watch OpenPing itself.
 
 ---
 

@@ -11,7 +11,6 @@ import { countApiTokens } from "../db/api-tokens";
 import { hitRateLimit } from "../db/rate-limit";
 import { registerTools, type ToolContext } from "./tools";
 import { requestWaitUntil } from "../routes/monitors";
-import { hostedPlan, usageReporter } from "../lib/plan-limits";
 import pkg from "../../../package.json";
 
 /**
@@ -156,8 +155,6 @@ mcp.all("/", async (c) => {
     env: c.env,
     origin: selfOrigin,
     waitUntil: requestWaitUntil(c),
-    plan: hostedPlan(c),
-    usageChanged: usageReporter(c),
     scopes: who.scopes,
   });
 });

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   BASE_SECURITY_HEADERS,
   CF_ANALYTICS_SCRIPT,
-  TURNSTILE_ORIGIN,
   cspDirectives,
   serializeCsp,
   STATIC_HTML_PAGES,
@@ -71,19 +70,11 @@ describe("static asset security headers", () => {
       .map((name) => `/${name.slice(0, -".html".length)}`);
     expect([...STATIC_HTML_PAGES].sort()).toEqual(pages.sort());
   });
-
-  it("lets the landing page's waitlist form post where it's configured to", () => {
-    const form = read("./client/components/landing/WaitlistForm.tsx");
-    const url = /"(https:\/\/[^"]+\/api\/waitlist)"/.exec(form)?.[1];
-    expect(url, "the waitlist form's default URL").toBeDefined();
-    expect(cspDirectives().connectSrc).toContain(new URL(url!).origin);
-  });
 });
 
 describe("the security policy", () => {
-  it("allows no inline script in production, only this origin, Web Analytics and Turnstile", () => {
-    expect(cspDirectives().scriptSrc).toEqual(["'self'", CF_ANALYTICS_SCRIPT, TURNSTILE_ORIGIN]);
-    expect(cspDirectives().frameSrc).toEqual([TURNSTILE_ORIGIN]);
+  it("allows no inline script in production, only this origin and Web Analytics", () => {
+    expect(cspDirectives().scriptSrc).toEqual(["'self'", CF_ANALYTICS_SCRIPT]);
     expect(cspDirectives({ viteDev: true }).scriptSrc).toContain("'unsafe-inline'");
   });
 
@@ -101,9 +92,9 @@ describe("the security policy", () => {
   it("serialises directives the way browsers expect", () => {
     expect(serializeCsp(cspDirectives())).toBe(
       "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; " +
-        "script-src 'self' https://static.cloudflareinsights.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; " +
+        "script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; " +
         "img-src 'self' data: https:; font-src 'self' data:; " +
-        "connect-src 'self' https://cloudflareinsights.com https://openping.n8builds.dev; worker-src 'self'",
+        "connect-src 'self' https://cloudflareinsights.com; worker-src 'self'",
     );
   });
 });

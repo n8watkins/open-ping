@@ -3,8 +3,8 @@
 Open-source **uptime monitoring and public status pages** that run entirely
 inside your own Cloudflare account - no central service, no operational database
 to manage, no monitoring subscription.
-Prefer not to run it yourself? OpenPing Hosted ($24 a year) is coming; join the
-waitlist on [openping.n8builds.dev](https://openping.n8builds.dev/#pricing).
+Free and MIT licensed: Cloudflare's Free plan covers about 37 monitors that are
+on at the same time ([docs/FREE_TIER.md](./docs/FREE_TIER.md)).
 
 Its defining feature is **schedule-aware monitoring**: applications are checked
 (and optionally kept awake) only during the hours that matter. Outside those
@@ -53,10 +53,17 @@ does not reduce uptime.
 
 ## Local development
 
+Needs Node 22.19 or newer (24 is what CI uses).
+
 ```bash
 npm install
-npm run dev        # vite + workerd dev server at http://localhost:5173
+cp .dev.vars.example .dev.vars   # then set MASTER_KEY and SETUP_TOKEN (openssl rand -base64 32 for each)
+npm run db:migrate:local         # creates the local database
+npm run dev                      # vite + workerd dev server at http://localhost:5173
 ```
+
+Open it and enter your `SETUP_TOKEN` to set it up.
+Scheduled checks don't run by themselves locally; [Install](./docs/INSTALL.md#local-development-quickstart) shows how to trigger one.
 
 Useful scripts:
 
@@ -90,13 +97,13 @@ secret, custom domains, and a verify-it's-working checklist.
 ## Documentation
 
 - [Install](./docs/INSTALL.md) - from clone to a deployed install (plus a local-dev quickstart)
-- [Hosted plan](./docs/HOSTED_PLAN.md) - the staged plan for OpenPing Hosted and its waitlist
 - [Monitor types](./docs/MONITOR_TYPES.md) - every check type, its config, and what the runtime can't do
 - [Alert channels](./docs/ALERT_CHANNELS.md) - set up Slack, Teams, Telegram, Discord, email and webhook alerts
 - [Status pages](./docs/STATUS_PAGES.md) - categories and multiple per-category public status pages
 - [Status widget & badge](./docs/WIDGET.md) - embed the live status widget or an SVG badge on another site
 - [Free tools](./docs/TOOLS.md) - the public `/tools` suite and the "Is it down?" API
 - [CLI](./docs/CLI.md) - manage an instance from a terminal/automation via an API token
+- [Uninstall](./docs/UNINSTALL.md) - remove the Worker, the database and what you set up around them
 - [MCP server](./docs/MCP.md) - connect Claude Code or another MCP client to your install
 - [Upgrade](./docs/UPGRADE.md) - pull, migrate, redeploy
 - [Backup & restore](./docs/BACKUP.md) - JSON export/import and full D1 dumps

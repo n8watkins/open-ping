@@ -18,7 +18,6 @@ const SETTINGS_ANCHORS: Record<string, SettingsPage> = {
   sessions: "security",
   reports: "reports",
   "weekly-summary": "reports",
-  waitlist: "reports",
   "landing-counts": "reports",
   retention: "system",
   usage: "system",

@@ -186,6 +186,68 @@ describe("isBlockedIPv6", () => {
     expect(isBlockedIPv6("[fed0::1]")).toBe(true); // middle of the range
     expect(isBlockedIPv6("[feff::1]")).toBe(true); // end of the range
   });
+  it("flags an address however it is spelled", () => {
+    for (const ip of [
+      "0:0:0:0:0:0:0:1",
+      "0000:0000:0000:0000:0000:0000:0000:0001",
+      "0:0:0:0:0:0:0:0",
+      "0:0:0:0:0:ffff:7f00:1",
+      "0:0::ffff:127.0.0.1",
+      "0:0:0:0:0:0:127.0.0.1",
+      "0064:FF9B:0:0:0:0:7F00:0001",
+      "2002:7f00:1:0:0:0:0:1",
+      "2002::1", // 6to4 of 0.0.0.0
+      "FE80:0:0:0:0:0:0:1%eth0",
+      "2001:0db8:0:0:0:0:0:1",
+      "[0:0:0:0:0:0:0:1]",
+    ]) {
+      expect(isBlockedIPv6(ip), ip).toBe(true);
+      expect(assertSafeHost(ip), ip).toEqual({ ok: false, reason: "private_ipv6" });
+    }
+  });
+  it("flags every range outside the public 2000::/3, and the special ones inside it", () => {
+    for (const ip of [
+      "64:ff9b:1::7f00:1", // local NAT64
+      "64:ff9b:1::808:808", // the same, whatever address is inside
+      "::ffff:0:7f00:1", // IPv4-translated
+      "100::1", // discard-only
+      "100:0:0:1::1", // dummy prefix
+      "5f00::1", // segment routing
+      "1fff:ffff::1", // just before 2000::/3
+      "4000::1", // just after it
+      "8000::1",
+      "2001:2::1", // benchmarking
+      "2001:10::1", // ORCHID
+      "2001:1ff:ffff::1", // the end of 2001::/23
+      "3fff:fff:ffff::1", // the end of the 3fff::/20 documentation range
+    ]) {
+      expect(isBlockedIPv6(ip), ip).toBe(true);
+    }
+  });
+  it("allows public addresses however they are spelled, up to the edges of 2000::/3", () => {
+    for (const ip of [
+      "2606:4700:4700:0:0:0:0:1111",
+      "2606:4700:4700::1111",
+      "2001:4860:4860::8888",
+      "2001:200::1", // just after 2001::/23
+      "2001:db7:ffff::1", // around the documentation range
+      "2001:db9::1",
+      "2000::1",
+      "3ffe:ffff::1",
+      "3fff:1000::1", // just after the 3fff::/20 documentation range
+      "::ffff:1.1.1.1",
+      "64:ff9b::101:101",
+      "2002:101:101::1",
+    ]) {
+      expect(isBlockedIPv6(ip), ip).toBe(false);
+      expect(assertSafeHost(ip), ip).toEqual({ ok: true });
+    }
+  });
+  it("is false for what isn't an IPv6 literal", () => {
+    for (const host of ["example.com", "example.com:80", "1:2:3", "::1::", "x]@example.com/[:", "", ":"]) {
+      expect(isBlockedIPv6(host), host).toBe(false);
+    }
+  });
   it("flags single-hextet IPv4-compatible forms (::x -> 0.0.0.0/8)", () => {
     expect(isBlockedIPv6("::2")).toBe(true); // 0.0.0.2
     expect(isBlockedIPv6("[::ff]")).toBe(true); // 0.0.0.255

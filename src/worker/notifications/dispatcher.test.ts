@@ -34,22 +34,22 @@ function entry(channelType: string, extra: Partial<OutboxEntry> = {}): OutboxEnt
 }
 
 describe("deliveryD1Cost", () => {
-  it("charges a push delivery its device, the VAPID keys or the address once per pass, its marks and a failure mark", () => {
+  it("charges a push delivery its device, the VAPID keys or the address once per pass, its hold, its marks and a failure mark", () => {
     const cache = newDeliveryCache();
-    expect(deliveryD1Cost(entry("push"), cache)).toBe(6);
+    expect(deliveryD1Cost(entry("push"), cache)).toBe(7);
     cache.vapid = null;
-    expect(deliveryD1Cost(entry("push"), cache)).toBe(5);
+    expect(deliveryD1Cost(entry("push"), cache)).toBe(6);
     cache.origin = "https://openping.test";
-    expect(deliveryD1Cost(entry("push"), cache)).toBe(4);
+    expect(deliveryD1Cost(entry("push"), cache)).toBe(5);
   });
 
   it("charges a channel delivery its channel and email_from once per pass", () => {
     const cache = newDeliveryCache();
-    expect(deliveryD1Cost(entry("email"), cache)).toBe(5);
-    expect(deliveryD1Cost(entry("webhook"), cache)).toBe(4);
+    expect(deliveryD1Cost(entry("email"), cache)).toBe(6);
+    expect(deliveryD1Cost(entry("webhook"), cache)).toBe(5);
     cache.channels.set("ch_1", null);
     cache.emailFrom = null;
-    expect(deliveryD1Cost(entry("email"), cache)).toBe(3);
+    expect(deliveryD1Cost(entry("email"), cache)).toBe(4);
   });
 
   it("charges an unreadable payload only its failure mark", () => {

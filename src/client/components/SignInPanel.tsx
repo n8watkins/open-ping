@@ -5,7 +5,6 @@ import { Github } from "./GithubIcon";
 import { api } from "../lib/api";
 import { useBootstrap } from "../lib/bootstrap";
 import { isLandingInstall } from "../lib/home";
-import { hostedOffer } from "../lib/hosted-offer";
 import { safeNextPath, tellApp } from "../lib/native-app";
 import {
   conditionalMediationAvailable,
@@ -18,7 +17,7 @@ import {
 
 /**
  * The admin sign-in, shared by /login and the landing page's owner sign-in
- * dialog (docs/LANDING_AND_LOGIN_PLAN.md, section 2). It says whose OpenPing
+ * dialog. It says whose OpenPing
  * this is, shows only the sign-in methods this install has set up, and gives
  * anyone who isn't the admin somewhere useful to go instead.
  */
@@ -27,27 +26,12 @@ const OPENPING_SITE = "https://openping.n8builds.dev";
 
 const linkClass = "font-semibold text-ink underline decoration-ink-faint underline-offset-4 hover:decoration-accent";
 
-/**
- * The next step for someone who wanted their own OpenPing, not this one.
- * `trialUrl` is the Hosted sign-up page once Hosted opens (HOSTED_SIGNUP_URL).
- */
-function OwnOpenPingLinks({ landing, trialUrl }: { landing: boolean; trialUrl: string | null }) {
+/** The next step for someone who wanted their own OpenPing, not this one. */
+function OwnOpenPingLinks({ landing }: { landing: boolean }) {
   return landing ? (
-    <>
-      <Link to="/install" className={linkClass}>
-        deploy it free
-      </Link>{" "}
-      or{" "}
-      {trialUrl ? (
-        <a href={trialUrl} className={linkClass}>
-          start a free trial of OpenPing Hosted
-        </a>
-      ) : (
-        <a href="/#pricing" className={linkClass}>
-          join the Hosted waitlist
-        </a>
-      )}
-    </>
+    <Link to="/install" className={linkClass}>
+      deploy it free
+    </Link>
   ) : (
     <a href={OPENPING_SITE} className={linkClass}>
       get your own at openping.n8builds.dev
@@ -58,13 +42,13 @@ function OwnOpenPingLinks({ landing, trialUrl }: { landing: boolean; trialUrl: s
 const RETRYABLE = new Set(["state_invalid", "state_missing", "state_expired", "invalid_callback"]);
 
 /** What went wrong on the way back from a sign-in, and what to do next. */
-function errorMessage(error: string, landing: boolean, trialUrl: string | null): ReactNode {
+function errorMessage(error: string, landing: boolean): ReactNode {
   switch (error) {
     case "not_authorized":
       return (
         <>
           That account isn't this OpenPing's administrator, so it can't sign in here. If you wanted your own
-          OpenPing, <OwnOpenPingLinks landing={landing} trialUrl={trialUrl} />.
+          OpenPing, <OwnOpenPingLinks landing={landing} />.
         </>
       );
     case "github_not_configured":
@@ -96,7 +80,7 @@ function errorMessage(error: string, landing: boolean, trialUrl: string | null):
  * where it supports conditional mediation. One request at a time: the button
  * aborts a pending autofill request before it starts its own.
  */
-export function usePasskeySignIn(enabled: boolean, autofill: boolean) {
+function usePasskeySignIn(enabled: boolean, autofill: boolean) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<AbortController | null>(null);
@@ -163,8 +147,6 @@ export function SignInPanel({
   const githubEnabled = status?.githubEnabled ?? false;
   const emailEnabled = status?.emailAdminConfigured ?? false;
   const landing = isLandingInstall(status);
-  const offer = hostedOffer(status);
-  const trialUrl = landing && offer.open ? offer.signupUrl : null;
   const host = typeof window === "undefined" ? "" : window.location.host;
   // Passkeys are bound to one hostname (the install's address), so they are
   // offered only there; elsewhere (say, the workers.dev address of an install
@@ -221,7 +203,7 @@ export function SignInPanel({
 
       {error && (
         <p role="alert" className="mt-4 rounded-lg border border-down/40 bg-down/10 px-3 py-2.5 text-sm leading-relaxed text-ink">
-          {errorMessage(error, landing, trialUrl)}
+          {errorMessage(error, landing)}
           {githubEnabled && RETRYABLE.has(error) && (
             <>
               {" "}
@@ -345,14 +327,30 @@ export function SignInPanel({
 
         {status && !githubEnabled && !emailEnabled && !passkeyConfigured && (
           <p className="rounded-lg border border-line bg-surface-2/60 px-3 py-2.5 text-center text-sm text-ink-muted">
-            No sign-in method is set up on this OpenPing yet. Its owner adds a passkey, GitHub or an email address in
-            the setup wizard.
+            {status.setupComplete ? (
+              <>
+                No sign-in method works on this OpenPing. If it's yours, set a new{" "}
+                <span className="font-mono">SETUP_TOKEN</span> in Cloudflare and use it to{" "}
+                <Link to="/recover" onClick={onNavigate} className={linkClass}>
+                  create a passkey
+                </Link>
+                .
+              </>
+            ) : (
+              <>
+                No sign-in method is set up on this OpenPing yet. If it's yours,{" "}
+                <Link to="/setup" onClick={onNavigate} className={linkClass}>
+                  finish setup
+                </Link>{" "}
+                and create a passkey.
+              </>
+            )}
           </p>
         )}
 
-        {passkeyHere && (
+        {status?.setupComplete && (passkeyHere || githubEnabled || emailEnabled) && (
           <p className="text-center text-xs text-ink-faint">
-            Lost your passkey?{" "}
+            {passkeyHere ? "Lost your passkey?" : "Can't sign in?"}{" "}
             <Link to="/recover" onClick={onNavigate} className="underline underline-offset-4 hover:text-ink">
               Recover access
             </Link>
@@ -364,23 +362,10 @@ export function SignInPanel({
         <p className="text-balance">Not the admin? You can't make an account here.</p>
         <p className="mt-3 flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
           {landing ? (
-            <>
-              <Link to="/install" onClick={onNavigate} className="inline-flex items-center gap-1 font-semibold text-accent hover:text-accent-hover">
-                Deploy free to your Cloudflare
-                <ArrowRight className="size-3.5" aria-hidden />
-              </Link>
-              {trialUrl ? (
-                <a href={trialUrl} className="inline-flex items-center gap-1 font-semibold text-accent hover:text-accent-hover">
-                  Start a Hosted free trial
-                  <ArrowRight className="size-3.5" aria-hidden />
-                </a>
-              ) : (
-                <a href="/#pricing" onClick={onNavigate} className="inline-flex items-center gap-1 font-semibold text-accent hover:text-accent-hover">
-                  Join the Hosted waitlist
-                  <ArrowRight className="size-3.5" aria-hidden />
-                </a>
-              )}
-            </>
+            <Link to="/install" onClick={onNavigate} className="inline-flex items-center gap-1 font-semibold text-accent hover:text-accent-hover">
+              Deploy free to your Cloudflare
+              <ArrowRight className="size-3.5" aria-hidden />
+            </Link>
           ) : (
             <>
               <Link to="/" onClick={onNavigate} className="inline-flex items-center gap-1 font-semibold text-accent hover:text-accent-hover">
@@ -403,7 +388,7 @@ export function SignInPanel({
  * the phone's browser, where passkeys, GitHub and email links all work, and
  * comes back to the app signed in (routes/app-signin.ts, docs/ANDROID.md).
  */
-export function AppSignInPanel({ error, hosted }: { error?: string | null; hosted: boolean }) {
+export function AppSignInPanel({ error }: { error?: string | null }) {
   const host = typeof window === "undefined" ? "" : window.location.host;
   return (
     <div>
@@ -416,13 +401,11 @@ export function AppSignInPanel({ error, hosted }: { error?: string | null; hoste
         </p>
       )}
       <p className="mt-3 text-center text-sm leading-relaxed text-ink-muted">
-        {hosted
-          ? "You sign in with your OpenPing Hosted account in your browser, then come straight back here."
-          : "Sign in with your browser using a passkey, GitHub or an email link, then come straight back here."}
+        Sign in with your browser using a passkey, GitHub or an email link, then come straight back here.
       </p>
       {error && (
         <p role="alert" className="mt-4 rounded-lg border border-down/40 bg-down/10 px-3 py-2.5 text-sm leading-relaxed text-ink">
-          {errorMessage(error, false, null)}
+          {errorMessage(error, false)}
         </p>
       )}
       <button

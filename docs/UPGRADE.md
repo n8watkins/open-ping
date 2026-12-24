@@ -9,7 +9,7 @@ Take a backup even though migrations are designed to be additive.
 See [Backup & restore](./BACKUP.md).
 
 - Use `GET /api/data/export` for a portable, credential-free JSON backup.
-- Optionally create a full D1 dump with `npx wrangler d1 export DB --remote --output backup.sql`.
+- Optionally create a full D1 dump; it takes [two export commands](./BACKUP.md#2-full-database-dump).
 - Preserve `MASTER_KEY`, other Worker secrets, and active heartbeat URLs separately because they are not recoverable from the portable export.
 
 ## Steps
@@ -39,8 +39,31 @@ git pull upstream main   # resolve any conflicts, for example in wrangler.jsonc
 git push
 ```
 
+If the push is refused with `push blocked`, or a commit with `release-kit`, your clone still has this repository's contributor hooks, which `npm install` turned on in v0.21.0 and earlier.
+Turn them off once: `git config --unset core.hooksPath`.
+
 If git refuses to merge unrelated histories (a copy may start without this repository's history), add `--allow-unrelated-histories` to that first pull.
 GitHub's web interface can't sync a copy that isn't a fork, so this needs git; after the first time, `git pull upstream main && git push` is the whole upgrade.
+
+## Email after v0.21.0
+
+Later versions can also send email through Cloudflare Email Service, with no API key.
+If you set `RESEND_API_KEY`, nothing changes: your email still goes through Resend.
+To switch, set up a sending domain ([Install, "Email"](./INSTALL.md#email)) and set `EMAIL_TRANSPORT` to `cloudflare`.
+
+## The waitlist and Hosted settings are gone
+
+OpenPing is self-host only, so versions after v0.21.0 no longer have the Hosted waitlist or the hosted mode.
+An install that still has their settings keeps working: nothing reads them, and you can remove them whenever you like.
+
+- In `wrangler.jsonc` (or `deploy.local.json`), delete any of these vars: `WAITLIST_ENABLED`, `HOSTED_SIGNUP_URL`, `TURNSTILE`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `HOSTED_MODE`, `TENANT_ID`, `HANDOFF_PUBLIC_KEY`, `HOSTED_TRANSPORT`, `PLATFORM_URL` and `HOSTED_DEV_TENANT`.
+- If you set the `TURNSTILE_SECRET_KEY` secret, remove it with `npx wrangler secret delete TURNSTILE_SECRET_KEY`, and delete the Turnstile widget in the Cloudflare dashboard if nothing else uses it.
+- The tables `waitlist`, `waitlist_tokens`, `used_handoff_nonces`, `used_platform_call_nonces` and `support_activity` stay in the database, unused.
+  On almost every install they are empty.
+  If yours collected waitlist sign-ups, the addresses are still there: export them if you need them, then delete them with `npx wrangler d1 execute DB --remote --command "DELETE FROM waitlist_tokens; DELETE FROM waitlist"`.
+- Old links to `/waitlist` still open a page, which says the waitlist is closed.
+
+Polled monitors are checked every 12 minutes, as before; an interval saved with a monitor by an older version or a backup is ignored.
 
 ## Security migrations in `0008` and `0009`
 
@@ -65,7 +88,7 @@ Until each row is rewritten, a full D1 dump may contain those plaintext values.
 ## After upgrading
 
 - Confirm that sign-in succeeds and the monitor list loads.
-- Check **Integrations** for channel and push-device health warnings.
+- Check **Alerts** for channel and push-device health warnings.
 - Confirm that monitors containing secrets were saved after `MASTER_KEY` was configured.
 - Send a test notification to each important channel and push device.
 - Confirm that heartbeat jobs still receive `200` responses.

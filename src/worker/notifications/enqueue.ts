@@ -162,6 +162,20 @@ async function fanOut(
 }
 
 /**
+ * The channel ids a monitor is limited to, or [] for no limit. A limit whose
+ * channels are gone (deleted, or not in this install after a restore) and that
+ * leaves nowhere to send is dropped: alerting every channel beats an outage
+ * nobody hears about. A channel that is only disabled still exists, so its
+ * limit holds.
+ */
+function liveRestriction(listed: readonly string[], ctx: NotifyContext): readonly string[] {
+  const exists = (id: string) => ctx.channels.some((c) => c.id === id);
+  const missing = listed.some((id) => id !== "push" && !exists(id));
+  const reachable = listed.some((id) => (id === "push" ? ctx.pushIds.length > 0 : exists(id)));
+  return missing && !reachable ? [] : listed;
+}
+
+/**
  * The outbox entries for `event` on this monitor (see fanOut), from an already
  * read {@link NotifyContext}: one per enabled channel that wants the event and
  * that the monitor's channel restriction allows, plus one per Web Push device.
@@ -179,7 +193,7 @@ export function deliveriesFor(
 
   const payload = buildPayload(ctx.appUrl);
 
-  const restrict = monitor.notify?.channels ?? [];
+  const restrict = liveRestriction(monitor.notify?.channels ?? [], ctx);
 
   const entries: NewOutboxEntry[] = channels
     .filter((ch) => channelWantsEvent(ch.type as ChannelKind, event, ch.events))

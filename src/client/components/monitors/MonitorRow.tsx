@@ -8,8 +8,7 @@ import { UptimeBar } from "../ui/UptimeBar";
 import { STATE_META, type MonitorState } from "../../../shared/states";
 import type { Schedule } from "../../../shared/schemas";
 import { everyShort, scheduleLabel, scheduleTitle } from "./schedule-label";
-import { checkedEveryText, intervalReasonDetail, planMinimumSeconds } from "../../../shared/check-interval";
-import { usePlan } from "../../lib/plan-limits";
+import { checkedEveryText, intervalReasonDetail } from "../../../shared/check-interval";
 import { safeHttpUrl } from "../../lib/api";
 import { SiteIcon } from "./SiteIcon";
 
@@ -152,12 +151,11 @@ function ScheduleCell({ schedule }: { schedule: Schedule | undefined }) {
 
 /**
  * How often a polled monitor is really checked, under its schedule. When that
- * isn't its setting (a plan's limits, or an install of your own's 12-minute
- * schedule) it is amber, and a disclosure that a tap, a click or the keyboard
+ * isn't its setting (the install's 12-minute schedule, or more monitors than
+ * one run can check) it is amber, and a disclosure that a tap, a click or the keyboard
  * opens says why (nothing here is hover-only). Escape closes it.
  */
 function IntervalCell({ monitor }: { monitor: MonitorSummary }) {
-  const plan = usePlan();
   if (monitor.type === "heartbeat") return null;
   const summary = checkedEveryText(monitor.effectiveIntervalSeconds, monitor.intervalReason);
   if (monitor.intervalReason === "set") {
@@ -171,7 +169,6 @@ function IntervalCell({ monitor }: { monitor: MonitorSummary }) {
     monitor.intervalSeconds,
     monitor.effectiveIntervalSeconds,
     monitor.intervalReason,
-    plan ? planMinimumSeconds(plan.limits.minIntervalMinutes) : undefined,
   );
   return (
     <details
@@ -371,7 +368,8 @@ export function MonitorRow({
   return (
     <div
       className={cn(
-        "animate-enter px-4 py-3 transition-colors duration-(--duration-fast) hover:bg-surface-2/55",
+        // Over the rows after it while one of its popovers is open, or they cover the popover.
+        "relative animate-enter px-4 py-3 has-[details[open]]:z-10 transition-colors duration-(--duration-fast) hover:bg-surface-2/55",
         selected && "bg-accent-soft/40 hover:bg-accent-soft/60",
       )}
     >

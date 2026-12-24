@@ -225,6 +225,9 @@ export function nextActivePeriod(
         if (w.weekday !== weekday) continue;
         const inst = windowInstants(cursor, w);
         if (inst.end.getTime() <= atMs) continue; // already finished
+        // All inside the hour the spring clock change skips: it doesn't happen
+        // that day, and waking for it would only sleep again at once.
+        if (!isActiveAt(schedule, inst.start)) continue;
         foundOnDay = true;
         if (best === null || inst.start.getTime() < best.start.getTime()) {
           best = inst;

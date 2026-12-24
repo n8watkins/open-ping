@@ -21,6 +21,7 @@ import {
 } from "../lib/passkey-ceremony";
 import { getAdminGithubLogin, getAdminEmail } from "../lib/admin";
 import { getSetting } from "../db/settings";
+import { refusePublicCaller } from "../lib/public-limit";
 import { CSRF_HEADER, getSession } from "../lib/sessions";
 import { timingSafeEqual } from "../lib/timing";
 import { isValidMasterKey } from "../lib/crypto";
@@ -28,6 +29,9 @@ import { emailConfigured } from "../notifications/mail";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const SETUP_TOKEN_HEADER = "x-setup-token";
+/** Tries of the SETUP_TOKEN a minute. The whole wizard takes about a dozen calls. */
+const SETUP_PER_IP_LIMIT = 60;
+const SETUP_GLOBAL_LIMIT = 600;
 
 const setupStepSchema = z.enum([
   "welcome",
@@ -118,7 +122,7 @@ async function setupStatus(env: Env) {
     passkeyRpId: await configuredRpId(env),
     setupComplete: await isSetupComplete(env),
     encryptionConfigured: isValidMasterKey(env.MASTER_KEY),
-    githubEnabled: !!env.GITHUB_CLIENT_ID,
+    githubEnabled: !!env.GITHUB_CLIENT_ID && !!env.GITHUB_CLIENT_SECRET,
     githubAdminConfigured: !!(await getAdminGithubLogin(env)),
     emailAdminConfigured: !!(await getAdminEmail(env)),
     emailConfigured: emailConfigured(env),
@@ -151,6 +155,12 @@ async function guardSetup(c: Context<AppEnv>): Promise<Response | null> {
     return c.json({ error: "setup_token_not_configured" }, 503);
   }
   const provided = c.req.header(SETUP_TOKEN_HEADER);
+  if (provided) {
+    // Before the comparison: past the limit, not even the right token gets in,
+    // so guessing on tells a caller nothing.
+    const limited = await refusePublicCaller(c, "setup", SETUP_PER_IP_LIMIT, SETUP_GLOBAL_LIMIT);
+    if (limited) return limited;
+  }
   if (!(await checkSetupToken(c.env.SETUP_TOKEN, provided))) {
     return c.json({ error: "setup_token_invalid" }, 403);
   }
@@ -189,8 +199,15 @@ setup.post("/complete", async (c) => {
   if (!status.encryptionConfigured) {
     return c.json({ error: "master_key_required" }, 400);
   }
-  if (!status.githubAdminConfigured && !status.emailAdminConfigured && status.passkeyCount === 0) {
-    return c.json({ error: "no_admin_configured" }, 400);
+  // Finishing locks the wizard and spends the setup token, so it takes a way
+  // in that is known to work: a passkey, or a session (the owner has already
+  // signed in with GitHub or an email link). A saved username or address alone
+  // proves nothing: without an OAuth app or a sending domain it can't sign in.
+  if (status.passkeyCount === 0 && !(await getSession(c))) {
+    return c.json(
+      { error: status.githubAdminConfigured || status.emailAdminConfigured ? "sign_in_untested" : "no_admin_configured" },
+      400,
+    );
   }
   if (!status.timezone) {
     return c.json({ error: "timezone_required" }, 400);

@@ -26,8 +26,7 @@ import {
   formatShortDateTime,
 } from "../lib/format";
 import { STATE_META, type MonitorState } from "../../shared/states";
-import { checkedEveryText, intervalReasonDetail, planMinimumSeconds, type IntervalReason } from "../../shared/check-interval";
-import { usePlan } from "../lib/plan-limits";
+import { checkedEveryText, intervalReasonDetail, type IntervalReason } from "../../shared/check-interval";
 import { monitorTypeLabel, type MonitorType } from "../lib/types";
 import { StatusPill } from "../components/ui/StatusPill";
 import { SiteIcon } from "../components/monitors/SiteIcon";
@@ -178,6 +177,12 @@ function readMeta(meta: unknown): SampleMeta {
   return out;
 }
 
+/** The HTTP methods a heartbeat accepts, for its hint: POST unless the monitor says otherwise. */
+function pingMethods(config: unknown): string {
+  const accepted = (config as { acceptedMethods?: unknown } | null)?.acceptedMethods;
+  return Array.isArray(accepted) && accepted.length > 0 ? accepted.join(" or ") : "POST";
+}
+
 const btn =
   "inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm font-medium text-ink transition-colors hover:border-ink-faint/40 hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50";
 const btnDanger =
@@ -207,8 +212,6 @@ export default function MonitorDetail() {
   const [confirmRotate, setConfirmRotate] = useState(false);
   const location = useLocation();
   const { csrf } = useBootstrap();
-  // Hosted: the plan's shortest interval, for why a monitor runs slower.
-  const plan = usePlan();
 
   const { data, loading, error, reload } = useFetch<DetailResponse>(
     id ? `/api/monitors/${id}/detail` : null,
@@ -281,11 +284,32 @@ export default function MonitorDetail() {
     );
   }
 
-  if (error || !data?.monitor) {
+  // Failed to load, as opposed to gone: say so, and offer to try again.
+  if (!data?.monitor && error && error !== "not_found") {
     return (
       <div className="mx-auto max-w-5xl">
         <EmptyState
           icon={<AlertTriangle className="size-6" />}
+          heading="h1"
+          title="Couldn't load this monitor"
+          description={error}
+          action={
+            <button type="button" onClick={() => void reload()} className={btnAccent}>
+              Try again
+            </button>
+          }
+        />
+      </div>
+    );
+  }
+
+  // A failed refresh keeps what is on screen.
+  if (!data?.monitor || error === "not_found") {
+    return (
+      <div className="mx-auto max-w-5xl">
+        <EmptyState
+          icon={<AlertTriangle className="size-6" />}
+          heading="h1"
           title="Monitor not found"
           description="This monitor may have been deleted, or the link is incorrect."
           action={
@@ -315,7 +339,6 @@ export default function MonitorDetail() {
     monitor.intervalSeconds,
     monitor.effectiveIntervalSeconds,
     monitor.intervalReason,
-    plan ? planMinimumSeconds(plan.limits.minIntervalMinutes) : undefined,
   );
 
   // Per-type target fields (config is an untyped blob; read each defensively).
@@ -546,7 +569,7 @@ export default function MonitorDetail() {
               </button>
             </div>
             <div className="mt-2 text-xs text-ink-faint">
-              Expected every {formatDuration(monitor.intervalSeconds)} · grace{" "}
+              Send a {pingMethods(monitor.config)} request to it from your job · expected every {formatDuration(monitor.intervalSeconds)} · grace{" "}
               {formatDuration(monitor.graceSeconds ?? 0)}
             </div>
           </div>

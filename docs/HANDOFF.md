@@ -7,7 +7,7 @@ Last updated: 2026-11-02.
 
 ## Current state (2026-11-02): start here
 
-- **Live:** https://openping.n8builds.dev runs the latest release tag on `main` (`git describe --tags --abbrev=0`), with root migrations through 0028 applied, waitlist on and `HOME_PAGE` "landing".
+- **Live:** https://openping.n8builds.dev runs the latest release tag on `main` (`git describe --tags --abbrev=0`), with root migrations through 0028 applied and `HOME_PAGE` "landing".
   Before each deploy a D1 export goes to `~/archive/open-ping/` on the owner's machine (mode 600: the exports hold production data).
   D1 use is about 6,000 rows read and 1,000 written a day after the leaner writes (v0.19.0), far inside the Free plan.
 - **Status and to-dos:** [STATUS.md](./STATUS.md) is the overview, the owner's ordered to-do list and the agent follow-ups.
@@ -15,17 +15,12 @@ Last updated: 2026-11-02.
 - **Self-hosted:** HTTP, heartbeat, DNS, TCP, domain-expiry and SSL certificate monitors, status pages, second-region confirmation before alerting ([SECOND_REGION.md](./SECOND_REGION.md)), email, chat, webhook and push alerts.
 - **Operating it:** the MCP server at `/mcp` ([MCP.md](./MCP.md)) and `scripts/op.mjs` ([CLI.md](./CLI.md)) cover status, monitors, incidents, uptime, reports, diagnostics, channels, pages and maintenance.
   In this checkout Claude Code has it registered as `openping` (local scope); the CLI reads the gitignored `.op.env`.
-- **Hosted:** fully built in `platform/` and reviewed, not switched on ([HOSTED_PLAN.md](./HOSTED_PLAN.md), [HOSTED_BUILD_PLAN.md](./HOSTED_BUILD_PLAN.md), [decisions](./hosted/DECISIONS.md)).
-  Pricing is decision D13: $24 a year (20 monitors, 12-minute checks, 2 status pages), $24 a year for 1-minute checks on 5 monitors, +25 monitor packs at $24 and +5 fast packs at $36 a year, a 30-day 5-monitor trial with no card.
-  It can start in starter mode (each customer an ordinary Worker on Workers Paid, addresses under a subdomain, about $5 a month) or on Workers for Platforms.
-  It waits on the owner's setup (DEFERRED_INPUTS section 6), then the drills in [hosted/LAUNCH_DRILLS.md](./hosted/LAUNCH_DRILLS.md).
-- **Legal:** drafts of the Terms and the Privacy Policy in `docs/legal/`, served at `/terms` and `/privacy`; their `[TO FILL]` blanks wait on the owner (section 7).
+- **Self-host only:** a paid hosted version was built, never went live and is removed, with its waitlist; `docs/UPGRADE.md` lists the settings and tables it left unused.
 - **Android:** a Capacitor app in `apps/android` ([ANDROID.md](./ANDROID.md), [MOBILE_PLAN.md](./MOBILE_PLAN.md)); CI uploads a debug APK (`openping-debug-apk`).
   Sign-in goes through the phone's browser with PKCE and returns by an intent link; push uses FCM once `FCM_SERVICE_ACCOUNT` is set.
   Not yet tried on a real phone.
-- **Landing and sign-in:** the hero shows both paths; sign-in is "Owner sign-in" in the footer ([the landing plan](./LANDING_AND_LOGIN_PLAN.md)).
+- **Landing and sign-in:** the landing page describes only running OpenPing in your own Cloudflare account; sign-in is "Owner sign-in" in the footer.
   `HOME_PAGE` picks what signed-out visitors see at `/`: `"status"` (default) or `"landing"` (only openping.n8builds.dev).
-  `HOSTED_SIGNUP_URL` (empty by default) is the launch switch for Hosted: once set, the landing page swaps the waitlist for "Start a free trial" (`src/shared/hosted-offer.ts`).
 - **Encryption:** values are `v2:<kid>:<iv>:<ct>`; `MASTER_KEY_PREVIOUS` allows an online key change ([SECURITY.md](./SECURITY.md)).
   A fresh `MASTER_KEY` (key id `641eb0c9`) was set on 2026-10-28 and is in the owner's password manager.
   Releases before v0.4.0 cannot read v2 values, so never roll production back below v0.4.0.
@@ -34,17 +29,17 @@ Last updated: 2026-11-02.
 
 ### How production is deployed
 
-Production's own values live in a gitignored `deploy.local.json` in the main checkout: the real D1 `database_id` and `"vars": { "WAITLIST_ENABLED": "true", "HOME_PAGE": "landing" }`.
+Production's own values live in a gitignored `deploy.local.json` in the main checkout: the real D1 `database_id` and `"vars": { "HOME_PAGE": "landing" }`.
 Without `HOME_PAGE` "landing", openping.n8builds.dev would show its status page at `/` instead of the marketing page.
 `wrangler.jsonc` has no database id, so use the `:prod` scripts for production.
-Plain `npm run deploy` refuses to run while `deploy.local.json` exists, and from any other checkout (a worktree, a fresh clone) it stops when it would change the live Worker's vars, because a plain deploy binds the production database by name and would otherwise replace the landing and waitlist vars.
+Plain `npm run deploy` refuses to run while `deploy.local.json` exists, and from any other checkout (a worktree, a fresh clone) it stops when it would change the live Worker's vars, because a plain deploy binds the production database by name and would otherwise replace the landing page var.
 
 1. Cut a release from an up-to-date `main`: `npm run release -- --dry-run`, then `npm run release -- --push` (see RELEASING.md).
 2. `npm run db:migrate:prod` applies any pending migrations to the remote D1.
 3. `npm run deploy:prod` builds, applies pending migrations (none after step 2) and deploys with the generated `.wrangler.prod.jsonc`.
-4. Verify: `/` shows the marketing page signed out, `/api/public/status`, `/status`, `/embed`, `/install`, `POST /api/waitlist`, sign-in at https://openping.n8builds.dev/login, and `GET /api/diagnostics` with the bearer token after the next cron run.
+4. Verify: `/` shows the marketing page signed out, `/api/public/status`, `/status`, `/embed`, `/install`, `/waitlist` (a page saying it is closed), sign-in at https://openping.n8builds.dev/login, and `GET /api/diagnostics` with the bearer token after the next cron run.
    Off-hours, check that https://portfolio.n8builds.dev shows the three Render apps as "Asleep"; it reads the public feed.
-5. Optional: `RESEND_API_KEY` for waitlist confirmations; `WORKERS_PLAN` "paid" if on Workers Paid.
+5. Optional: `WORKERS_PLAN` "paid" if on Workers Paid.
 
 Only the main session deploys, after review; agents in worktrees never run remote wrangler commands, `deploy` or `db:migrate:prod`.
 Back up first with `npx wrangler d1 export open-ping --remote --output ~/archive/open-ping/<date>.sql`, with `set -o pipefail` and a retry (Cloudflare sometimes returns auth error 10000), and check the file is not empty.
@@ -214,7 +209,7 @@ See [Deferred operator inputs](./DEFERRED_INPUTS.md) for the authoritative check
 - Do not commit a real Cloudflare D1 database identifier, `.dev.vars`, `.op-token`, or any production credential.
 - Use explicit Tailwind class maps instead of interpolated class names so Tailwind v4 can extract them.
 - Preserve the top-level API 404 handling because Hono sub-application `notFound` handlers do not run after route merging.
-- Keep `/mcp` mounted before the SPA catch-all in `src/worker/index.ts`, keep MCP tool output at least as redacted as backups (`redactMonitorForMcp`), and keep destructive tools behind `confirm: true`.
+- Keep `/mcp` mounted before the SPA catch-all in `src/worker/index.ts`, keep MCP tool output at least as redacted as backups (`redactMonitorForToken`), and keep destructive tools behind `confirm: true`.
 
 ## Working conventions
 

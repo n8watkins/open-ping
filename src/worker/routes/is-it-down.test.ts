@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { AppEnv, Env } from "../types";
+import { PUBLIC_LIMITER_UNITS } from "../lib/public-limit";
 
 // The outbound check itself is not under test here: stub it as an instant 200.
 vi.mock("../checks/http", () => ({
@@ -9,23 +10,18 @@ vi.mock("../checks/http", () => ({
 
 const { isItDown } = await import("./is-it-down");
 
-/** A D1 stand-in for the rate limiter's upsert: counts hits per key. */
+/** A stand-in for the rate limiting binding, counting units per key; no DB, so any query would throw. */
 function fakeEnv(): Env {
-  const counts = new Map<string, number>();
-  const DB = {
-    prepare: () => ({
-      bind: (key: string) => ({
-        first: async () => {
-          const count = (counts.get(key) ?? 0) + 1;
-          counts.set(key, count);
-          return { count };
-        },
-        // The limiter's occasional clean-up of old windows.
-        run: async () => ({}),
-      }),
-    }),
+  const used = new Map<string, number>();
+  const PUBLIC_LIMITER = {
+    limit: async ({ key, delta = 1 }: RateLimitOptions) => {
+      const before = used.get(key) ?? 0;
+      if (before >= PUBLIC_LIMITER_UNITS) return { success: false };
+      used.set(key, before + delta);
+      return { success: true };
+    },
   };
-  return { DB } as unknown as Env;
+  return { PUBLIC_LIMITER } as unknown as Env;
 }
 
 function app() {

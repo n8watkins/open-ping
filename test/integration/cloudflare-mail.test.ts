@@ -96,7 +96,7 @@ describe("cloudflareTransport", () => {
 describe("provider choice", () => {
   const fetchSpy = () => vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
 
-  it("defaults to Cloudflare, and keeps Resend for a self-hoster who only has a key", async () => {
+  it("defaults to Cloudflare, and uses Resend whenever the owner set a key", async () => {
     const spy = fetchSpy();
     await mailTransport(envWith()).send(message);
     expect(outbox).toHaveLength(1);
@@ -104,6 +104,11 @@ describe("provider choice", () => {
 
     await mailTransport({ ...env, RESEND_API_KEY: "re_test" } as Env).send(message);
     expect(String(spy.mock.calls[0]![0])).toBe("https://api.resend.com/emails");
+
+    // The EMAIL binding ships in wrangler.jsonc, so an upgrade adds it to installs already on Resend.
+    await mailTransport(envWith({ RESEND_API_KEY: "re_test", EMAIL_TRANSPORT: "" })).send(message);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(outbox).toHaveLength(1);
   });
 
   it("EMAIL_TRANSPORT picks explicitly when both are set up", async () => {
@@ -135,11 +140,11 @@ describe("mailroomTransport", () => {
   });
 
   it("wins over the EMAIL binding and maps every category to an allowed kind", async () => {
-    for (const category of ["alert", "report", "signin", "waitlist"] as const) {
+    for (const category of ["alert", "report", "signin"] as const) {
       expect(await mailTransport(withMailroom()).send({ ...message, category })).toEqual({ ok: true });
     }
     expect(outbox).toHaveLength(0);
-    expect(sent.map((s) => s.kind)).toEqual(["alert", "report", "signin", "waitlist"]);
+    expect(sent.map((s) => s.kind)).toEqual(["alert", "report", "signin"]);
   });
 
   it("sends text, html, the From name and headers, but not the From address", async () => {

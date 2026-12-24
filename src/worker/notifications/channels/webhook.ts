@@ -5,7 +5,8 @@
  * global `fetch` and Web Crypto (`crypto.subtle`) are used; no Node APIs.
  */
 
-import { parseRetryAfter, type SendResult } from "./http";
+import { assertSafeUrl } from "../../lib/ssrf";
+import { postAlert, redactSecret, redactUrl, refusal, type SendResult } from "./http";
 
 export type { SendResult };
 
@@ -32,6 +33,12 @@ export async function signPayload(
   return hex;
 }
 
+/**
+ * A receiver may move an alert on (an apex domain to its www, say), but only to
+ * an address that could have been configured itself: https and not internal.
+ */
+const mayFollow = (target: string) => target.startsWith("https:") && assertSafeUrl(target).ok;
+
 export async function sendWebhook(
   url: string,
   secret: string | undefined,
@@ -53,35 +60,10 @@ export async function sendWebhook(
       `sha256=${await signPayload(secret, `${timestamp}.${body}`)}`;
   }
 
-  let res: Response;
-  try {
-    // Bound the request so one hung endpoint can't stall the sequential outbox
-    // drain. An abort throws and is mapped to a retryable network_error below.
-    res = await fetch(url, {
-      method: "POST",
-      headers,
-      body,
-      signal: AbortSignal.timeout(10000),
-    });
-  } catch {
-    return { ok: false, error: "network_error" };
-  }
-
-  if (res.ok) {
-    return { ok: true, status: res.status };
-  }
-
-  let detail: string;
-  try {
-    detail = (await res.text()).slice(0, 200);
-  } catch {
-    detail = "";
-  }
-  return {
-    ok: false,
-    status: res.status,
-    error: detail ? `webhook_error: ${detail}` : "webhook_error",
-    // A 429 (or 503) says when to come back; the outbox honours it.
-    retryAfterMs: parseRetryAfter(res.headers.get("Retry-After")),
-  };
+  const res = await postAlert(url, headers, body, mayFollow);
+  if (!res) return { ok: false, error: "network_error" };
+  if (res.ok) return { ok: true, status: res.status };
+  return refusal(res, "webhook_error", (text) =>
+    redactSecret(redactUrl(text, url, "[webhook URL]"), secret ?? "", "[signing secret]"),
+  );
 }

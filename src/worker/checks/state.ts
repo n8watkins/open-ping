@@ -296,6 +296,18 @@ interface IncidentPlan {
 }
 
 /**
+ * True when a monitor's open incident is left over from an outage that ended:
+ * its state doesn't point at the incident, and it passed a check since the
+ * incident was last seen. A backup restored before imports closed open
+ * incidents leaves these behind. An incident another writer just opened is
+ * newer than the last passing check, so it is never taken for one.
+ */
+function isLeftoverIncident(active: IncidentRecord, cur: StateRow | null): boolean {
+  if (!cur || cur.active_incident_id || cur.last_success_at == null) return false;
+  return cur.last_success_at > (active.lastObservedAt ?? active.startedAt);
+}
+
+/**
  * Open/observe/resolve the active incident for a failed/recovered check, from
  * the batched reads. Returns the incident pointer and flapping flag to store on
  * monitor_state with the statements that make them true, or null when the
@@ -314,12 +326,19 @@ function planIncidentTransition(
     /** Where that second check ran, when elsewhere (checks/region.ts). */
     confirmedFrom?: string;
   },
+  cur: StateRow | null,
   ctx: WriteContext,
   downEvent: NotifyEvent = "down",
 ): IncidentPlan | null {
   const inc = ctx.incidents.get(monitor.id);
   if (!inc) return null;
-  const active = inc.active;
+  // A leftover is closed quietly, as of the check that showed it was over, and
+  // this failure is a new outage with its own alert.
+  const leftover = !p.ok && inc.active && isLeftoverIncident(inc.active, cur) ? inc.active : null;
+  const closeLeftover = leftover
+    ? resolveIncidentByIdStatements(env, leftover.id, cur?.last_success_at ?? p.at)
+    : [];
+  const active = leftover ? null : inc.active;
   if (!p.ok) {
     if (active) {
       return {
@@ -355,7 +374,7 @@ function planIncidentTransition(
     return {
       activeIncidentId: opened.record.id,
       isFlapping: flapping,
-      statements: [...opened.statements, ...(settled ? [markNotifiedStatement(env, opened.record.id)] : [])],
+      statements: [...closeLeftover, ...opened.statements, ...(settled ? [markNotifiedStatement(env, opened.record.id)] : [])],
       deliveries,
       notifies: deliveries.length ? opened.record.id : undefined,
     };
@@ -428,8 +447,6 @@ export interface PlannedWrite {
   group: WriteGroup;
   prevState: MonitorState;
   stateChanged: boolean;
-  /** The next_check_at the write sets (epoch ms). */
-  nextCheckAt?: number;
 }
 
 /**
@@ -461,8 +478,6 @@ export async function planCheckResult(
   outcome: CheckOutcome,
   cur: StateRow | null,
   ctx: WriteContext,
-  /** The next check's time when the scheduler sets it (lib/cadence.ts); otherwise one interval after this check. */
-  opts: { nextAt?: number } = {},
 ): Promise<PlannedWrite> {
   const now = outcome.at;
   const prevState: MonitorState = cur?.state ?? "unknown";
@@ -473,7 +488,7 @@ export async function planCheckResult(
   // A certificate that can't be read from here isn't a success either.
   const succeeded = outcome.ok && outcome.state !== "cant_check";
   const lastSuccessAt = succeeded ? now : (cur?.last_success_at ?? null);
-  const next = opts.nextAt ?? nextCheckAt(monitor.schedule, new Date(now), monitor.intervalSeconds).getTime();
+  const next = nextCheckAt(monitor.schedule, new Date(now), monitor.intervalSeconds).getTime();
 
   // A failed warm-up cycle does NOT open an incident - it is the one grace cycle
   // a cold start gets. Preserve any existing incident pointer untouched.
@@ -507,6 +522,7 @@ export async function planCheckResult(
           confirmed: outcome.confirmation === "confirmed",
           ...(outcome.confirmedFrom ? { confirmedFrom: outcome.confirmedFrom } : {}),
         },
+        cur,
         ctx,
       );
 
@@ -617,7 +633,7 @@ export async function planCheckResult(
       ),
     ],
   });
-  return { group, prevState, stateChanged, nextCheckAt: next };
+  return { group, prevState, stateChanged };
 }
 
 /**
@@ -803,6 +819,7 @@ export async function planHeartbeatMissed(
     env,
     monitor,
     { ok: false, at: now, error: "heartbeat_missed" },
+    cur,
     ctx,
     "heartbeat_missed",
   );
@@ -899,7 +916,7 @@ export async function planHeartbeat(
         statements: [],
         deliveries: [],
       }
-    : planIncidentTransition(env, monitor, { ok, at: now, error }, ctx);
+    : planIncidentTransition(env, monitor, { ok, at: now, error }, cur, ctx);
 
   const stateStmt = (withIncident: boolean) =>
     env.DB.prepare(

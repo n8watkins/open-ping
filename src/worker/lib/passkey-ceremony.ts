@@ -3,8 +3,8 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import type { AppEnv, Env } from "../types";
 import { appOrigin } from "./app-origin";
-import { isHostedMode } from "../../shared/hosted-contract";
 import { randomToken, sha256hex } from "./ids";
+import { openState, signState } from "./signed-state";
 import { timingSafeEqual } from "./timing";
 import { getAdminEmail, getAdminGithubLogin } from "./admin";
 import {
@@ -18,21 +18,27 @@ import {
 import {
   getOrCreateUserHandle,
   insertPasskey,
+  insertRecoveryPasskey,
   listPasskeys,
   parseTransports,
   type PasskeyRow,
 } from "../db/passkeys";
-import { ensureSetupTokenSpendRecorded } from "../db/setup";
+import { ensureSetupTokenSpendRecorded, isSetupTokenUnspent } from "../db/setup";
 
 /**
  * The server half of the passkey ceremonies, shared by Settings
  * (routes/passkeys.ts), the setup wizard (routes/setup.ts) and recovery.
  *
- * Challenges follow the magic-link pattern: 32 random bytes, stored only as a
- * SHA-256 id in auth_tokens, valid for 5 minutes, and consumed with one atomic
- * DELETE ... RETURNING, so each can be answered once. They are also bound to
- * the browser that asked for them by an HttpOnly, SameSite=Strict cookie that
- * must match, like the GitHub OAuth state.
+ * Challenges are 32 random bytes, valid for 5 minutes, and work once. They are
+ * also bound to the browser that asked for them by an HttpOnly, SameSite=Strict
+ * cookie that must match, like the GitHub OAuth state.
+ *
+ * - Registration's follow the magic-link pattern: stored only as a SHA-256 id
+ *   in auth_tokens and consumed with one atomic DELETE ... RETURNING.
+ * - Sign-in's are open to anyone, so asking for one must not write to D1
+ *   (lib/public-limit.ts): the cookie holds the challenge, signed
+ *   (lib/signed-state.ts), and its id is recorded only when a genuine passkey
+ *   answers it, which is what stops a second use.
  *
  * The relying party is the install's configured origin (APP_URL, else the
  * wizard's app_url, else the request's own origin before either exists), and
@@ -43,16 +49,6 @@ import { ensureSetupTokenSpendRecorded } from "../db/setup";
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const CHALLENGE_COOKIE = "op_passkey";
 const COOKIE_PATH = "/api";
-/**
- * Hosted mode: host-only and Path=/, which a `__Host-` name requires, so no
- * sibling or parent host can plant a challenge (lib/sessions.ts,
- * HOSTED_SESSION_COOKIE).
- */
-const HOSTED_CHALLENGE_COOKIE = "__Host-op_passkey";
-
-function challengeCookie(env: Pick<Env, "HOSTED_MODE">): { name: string; path: string } {
-  return isHostedMode(env.HOSTED_MODE) ? { name: HOSTED_CHALLENGE_COOKIE, path: "/" } : { name: CHALLENGE_COOKIE, path: COOKIE_PATH };
-}
 const RP_NAME = "OpenPing";
 
 type Ctx = Context<AppEnv>;
@@ -126,42 +122,25 @@ export const authenticationCredentialSchema = z.object({
 
 // --- Challenges -------------------------------------------------------------
 
-export async function issueChallenge(
-  c: Ctx,
-  purpose: "register" | "login",
-  data: ChallengeData,
-): Promise<string> {
-  const challenge = randomToken(32);
-  const now = Date.now();
-  await c.env.DB.prepare(
-    `INSERT INTO auth_tokens (id, kind, data, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
-  )
-    .bind(await sha256hex(challenge), `passkey_${purpose}`, JSON.stringify(data), now, now + CHALLENGE_TTL_MS)
-    .run();
-  const cookie = challengeCookie(c.env);
-  setCookie(c, cookie.name, challenge, {
+function setChallengeCookie(c: Ctx, value: string) {
+  setCookie(c, CHALLENGE_COOKIE, value, {
     httpOnly: true,
     secure: true,
     sameSite: "Strict",
-    path: cookie.path,
+    path: COOKIE_PATH,
     maxAge: CHALLENGE_TTL_MS / 1000,
   });
-  return challenge;
 }
 
-/**
- * Claim the challenge a response answers. The row is deleted before anything
- * else is checked, so a challenge is spent even by a response that fails.
- */
-export async function consumeChallenge(
-  c: Ctx,
-  purpose: "register" | "login",
-  clientDataJSON: string,
-): Promise<{ challenge: string; data: ChallengeData }> {
-  const where = challengeCookie(c.env);
-  const cookie = getCookie(c, where.name);
-  deleteCookie(c, where.name, { path: where.path, secure: true });
+/** Read and clear this browser's challenge cookie. */
+function takeChallengeCookie(c: Ctx): string | undefined {
+  const cookie = getCookie(c, CHALLENGE_COOKIE);
+  deleteCookie(c, CHALLENGE_COOKIE, { path: COOKIE_PATH, secure: true });
+  return cookie;
+}
 
+/** The challenge a response says it answers. */
+function answeredChallenge(clientDataJSON: string): string {
   let challenge: string;
   try {
     challenge = challengeOf(clientDataJSON);
@@ -169,11 +148,72 @@ export async function consumeChallenge(
     throw new CeremonyError("passkey_invalid", 400, "malformed");
   }
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(challenge)) throw new CeremonyError("challenge_invalid", 400);
+  return challenge;
+}
+
+const LOGIN_PURPOSE = "passkey_login";
+
+/** A sign-in challenge, kept in this browser's signed cookie: no database write. */
+export async function issueLoginChallenge(c: Ctx, rp: RelyingParty): Promise<string> {
+  const challenge = randomToken(32);
+  setChallengeCookie(c, await signState(c.env, LOGIN_PURPOSE, { challenge, rpId: rp.rpId, origin: rp.origin }, CHALLENGE_TTL_MS));
+  return challenge;
+}
+
+/**
+ * The challenge a sign-in response answers, if this browser was given it and
+ * it is still valid. It isn't spent until claimLoginChallenge.
+ */
+export async function openLoginChallenge(
+  c: Ctx,
+  clientDataJSON: string,
+): Promise<{ challenge: string; data: RelyingParty }> {
+  const cookie = takeChallengeCookie(c);
+  const challenge = answeredChallenge(clientDataJSON);
+  const issued = (await openState(c.env, LOGIN_PURPOSE, cookie)) as (RelyingParty & { challenge: string }) | null;
+  if (!issued || !(await timingSafeEqual(issued.challenge, challenge))) throw new CeremonyError("challenge_invalid", 400);
+  return { challenge, data: { rpId: issued.rpId, origin: issued.origin } };
+}
+
+/** Spend a sign-in challenge, once its response is verified: the second to try is refused. */
+export async function claimLoginChallenge(c: Ctx, challenge: string): Promise<void> {
+  const now = Date.now();
+  const claimed = await c.env.DB.prepare(
+    `INSERT INTO auth_tokens (id, kind, data, created_at, expires_at) VALUES (?, 'passkey_login_used', NULL, ?, ?)
+     ON CONFLICT(id) DO NOTHING RETURNING id`,
+  )
+    .bind(await sha256hex(challenge), now, now + CHALLENGE_TTL_MS)
+    .first();
+  if (!claimed) throw new CeremonyError("challenge_invalid", 400);
+}
+
+async function issueRegistrationChallenge(c: Ctx, data: ChallengeData): Promise<string> {
+  const challenge = randomToken(32);
+  const now = Date.now();
+  await c.env.DB.prepare(
+    `INSERT INTO auth_tokens (id, kind, data, created_at, expires_at) VALUES (?, 'passkey_register', ?, ?, ?)`,
+  )
+    .bind(await sha256hex(challenge), JSON.stringify(data), now, now + CHALLENGE_TTL_MS)
+    .run();
+  setChallengeCookie(c, challenge);
+  return challenge;
+}
+
+/**
+ * Claim the challenge a registration answers. The row is deleted before anything
+ * else is checked, so a challenge is spent even by a response that fails.
+ */
+async function consumeRegistrationChallenge(
+  c: Ctx,
+  clientDataJSON: string,
+): Promise<{ challenge: string; data: ChallengeData }> {
+  const cookie = takeChallengeCookie(c);
+  const challenge = answeredChallenge(clientDataJSON);
 
   const row = await c.env.DB.prepare(
-    `DELETE FROM auth_tokens WHERE id = ? AND kind = ? RETURNING data, expires_at`,
+    `DELETE FROM auth_tokens WHERE id = ? AND kind = 'passkey_register' RETURNING data, expires_at`,
   )
-    .bind(await sha256hex(challenge), `passkey_${purpose}`)
+    .bind(await sha256hex(challenge))
     .first<{ data: string | null; expires_at: number }>();
 
   if (!cookie || !(await timingSafeEqual(cookie, challenge))) throw new CeremonyError("challenge_invalid", 400);
@@ -249,7 +289,7 @@ export async function startRegistration(
   const exclude = (await listPasskeys(c.env))
     .filter((p) => p.rp_id === rp.rpId)
     .map((p) => ({ id: p.credential_id, transports: parseTransports(p.transports) }));
-  const challenge = await issueChallenge(c, "register", { ...rp, via, sessionId, name });
+  const challenge = await issueRegistrationChallenge(c, { ...rp, via, sessionId, name });
   return registrationOptions({
     challenge,
     rpId: rp.rpId,
@@ -265,7 +305,7 @@ export async function finishRegistration(
   credential: RegistrationResponseJSON,
   sessionId: string | null,
 ): Promise<PasskeyRow> {
-  const { challenge, data } = await consumeChallenge(c, "register", credential.response.clientDataJSON);
+  const { challenge, data } = await consumeRegistrationChallenge(c, credential.response.clientDataJSON);
   if (data.via !== via || (via === "settings" && data.sessionId !== sessionId)) {
     throw new CeremonyError("challenge_invalid", 400);
   }
@@ -276,15 +316,22 @@ export async function finishRegistration(
     if (e instanceof WebAuthnError) throw new CeremonyError("passkey_invalid", 400, e.code);
     throw e;
   }
-  // Before the first passkey exists, pin down which SETUP_TOKEN is already
-  // spent, so recovery later needs a new one (db/setup.ts).
-  if (via !== "recovery") await ensureSetupTokenSpendRecorded(c.env);
-  const transports = (credential.response.transports ?? []).filter((t) => KNOWN_TRANSPORTS.has(t));
-  const row = await insertPasskey(c.env, verified, {
+  const meta = {
     name: data.name ?? "Passkey",
     rpId: data.rpId,
-    transports,
-  });
+    transports: (credential.response.transports ?? []).filter((t) => KNOWN_TRANSPORTS.has(t)),
+  };
+  if (via === "recovery") {
+    const row = await insertRecoveryPasskey(c.env, verified, meta);
+    if (row) return row;
+    // Another recovery may have used the token since this request checked it.
+    if (!(await isSetupTokenUnspent(c.env))) throw new CeremonyError("setup_token_spent", 403);
+    throw new CeremonyError("passkey_exists", 409);
+  }
+  // Before the first passkey exists, pin down which SETUP_TOKEN is already
+  // spent, so recovery later needs a new one (db/setup.ts).
+  await ensureSetupTokenSpendRecorded(c.env);
+  const row = await insertPasskey(c.env, verified, meta);
   if (!row) throw new CeremonyError("passkey_exists", 409);
   return row;
 }

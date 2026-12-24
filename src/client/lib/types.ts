@@ -108,6 +108,8 @@ export interface OverviewResponse {
   };
   channels: ChannelHealth[];
   lastRun: SchedulerRun | null;
+  /** Scheduled checks have stopped, so every state may be out of date. Absent from an older saved copy. */
+  monitoringDelayed?: boolean;
 }
 
 export interface IncidentSummary {

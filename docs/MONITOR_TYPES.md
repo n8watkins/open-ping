@@ -65,10 +65,10 @@ Details:
   If a run has no fetch left for it, the failure is not recorded at all and the monitor stays due, so the next run (12 minutes later) checks and confirms it first; an unconfirmed failure never alerts.
   See [FREE_TIER.md](./FREE_TIER.md).
 - **Where it's counted.**
-  Settings > Diagnostics shows each scheduler run's re-checks ("Re-checks", with how many cleared and, in the tooltip, how many waited for budget); `/api/diagnostics` returns `confirmations`, `confirmationsCleared` and `confirmationsDeferred` per run.
+  Settings > System shows each scheduler run's re-checks ("Re-checks", with how many cleared and, in the tooltip, how many waited for budget); `/api/diagnostics` returns `confirmations`, `confirmationsCleared` and `confirmationsDeferred` per run.
 - **Same location.**
   Both checks run from the same Cloudflare location, so a problem only on the path from that location still alerts.
-  A check from a second location is possible on Workers (a Durable Object created with a `locationHint` makes its fetch from where it lives) and fits the Free plan, but it needs a Durable Object binding and migration in every install and can't be tested locally, so it is left for Hosted stage 2 ([HOSTED_PLAN.md](./HOSTED_PLAN.md)).
+  Where the install has the `REGION_PROBE` Durable Object, the re-check runs from another region instead ([Second-region confirmation](./SECOND_REGION.md)).
 
 ---
 
@@ -92,7 +92,7 @@ thresholds.
 - `followRedirects` - follow 3xx (default `true`).
 - `expectedStatus` - `{ min, max }` status range considered healthy
   (default `200`–`399`).
-- `timeoutMs` - request timeout (default `60000`).
+- `timeoutMs` - request timeout (default `30000`, max `120000`; monitors made before the default changed keep their `60000`).
 - `warmupTimeoutMs` - a longer timeout applied on the first check after a
   schedule warm-up, for hosts that cold-start (default `120000`).
 - `degradedResponseMs` / `failResponseMs` - optional latency thresholds
@@ -214,6 +214,9 @@ JSON body values take precedence over query values.
 - **Up** - a ping arrived within `intervalSeconds + graceSeconds`.
 - **Down (missed)** - no ping arrived by the deadline, and OpenPing keeps it marked missed each cycle until a ping resumes.
 
+After a maintenance window, a pause or being turned off, the job gets a full interval plus grace to ping before it can count as missed.
+A ping within 5 seconds of the last one is ignored, unless it changes the result (a failure right after a success, or the reverse).
+
 > Heartbeats are not affected by the Workers outbound connection limits below because OpenPing does not dial the monitored job.
 
 ---
@@ -291,9 +294,9 @@ purely "the port accepted the connection."
 > SSRF guard that refuses loopback (`localhost`, `127.0.0.0/8`, `::1`),
 > `.local` / `.localhost` names, cloud-metadata endpoints
 > (`169.254.169.254`, `metadata.google.internal`), and private/reserved IP
-> ranges (RFC1918, link-local, etc.). The runtime independently blocks the same
-> internal destinations as defense-in-depth. TCP monitors are for **public**
-> services.
+> ranges (RFC1918, link-local, etc.), however the address is written. The runtime
+> independently blocks the same internal destinations as defense-in-depth. TCP
+> monitors are for **public** services.
 
 ---
 

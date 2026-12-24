@@ -28,7 +28,7 @@ import {
  *    design) from a gap in the data, and a suspension from an outage.
  *
  * Whatever the monitor count, a load is at most seven D1 reads, run in parallel,
- * well inside the Free plan's 50 queries per invocation.
+ * well inside the Free plan's 1,000 queries per invocation.
  */
 
 // ---------------------------------------------------------------------------
@@ -414,7 +414,7 @@ export async function loadRangeHistory(
   // averages while hourly summaries cover the range (64 days by default), and
   // the day buckets themselves beyond that. Every monitor's 24h view reads its
   // samples only while no polled monitor is checked more often than every 12
-  // minutes (always so on an install of your own): a monitor checked every
+  // minutes: a monitor checked every
   // minute leaves 1,440 a day, so with one of those the view takes hourly
   // averages instead, 24 rows a monitor. One monitor's view always has its
   // checks (they are its chart's points).
@@ -588,7 +588,7 @@ export async function loadRangeHistory(
   };
 }
 
-/** Is any polled monitor checked more often than every 12 minutes (OpenPing Hosted's fast checks)? */
+/** Is any polled monitor saved with an interval shorter than 12 minutes (possible only in an older database)? */
 async function hasFastMonitors(env: Env): Promise<boolean> {
   const row = await env.DB.prepare(
     "SELECT EXISTS (SELECT 1 FROM monitors WHERE type <> 'heartbeat' AND interval_seconds < 720) AS fast",

@@ -5,17 +5,17 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import "../../src/worker/index";
 import { createChannel } from "../../src/worker/db/channels";
 import { upsertSubscription } from "../../src/worker/db/push";
-import { countingD1, PLAN_BUDGETS } from "../../src/worker/lib/budget";
+import { checksPerRun, countingD1, PLAN_BUDGETS } from "../../src/worker/lib/budget";
 import { ensureVapidPublicKey } from "../../src/worker/notifications/push/vapid";
 import { runScheduled } from "../../src/worker/scheduler";
 import type { Env } from "../../src/worker/types";
 
-// A cron run on the Workers Free plan may make only 50 D1 queries and 50
+// A cron run on the Workers Free plan may make only 1,000 D1 queries and 50
 // outbound fetches (lib/budget.ts). These runs count both from outside the
 // scheduler, lease and run record included, the way Cloudflare would.
 
 const API_ORIGIN = "https://openping.test";
-const MONITORS = 30;
+const MONITORS = 60;
 
 function apiRequest(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
@@ -80,23 +80,22 @@ beforeAll(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("scheduler budget", () => {
-  it("keeps every Free-plan run inside 50 D1 queries and 50 fetches, and catches up over later runs", async () => {
+  it("keeps every Free-plan run inside its D1 queries and 50 fetches, and catches up over later runs", async () => {
     const perRun: number[] = [];
     for (let run = 0; run < 12 && (await checkedCount()) < MONITORS; run++) {
       const before = await checkedCount();
       const used = await countedRun();
       perRun.push((await checkedCount()) - before);
-      expect(used.d1).toBeLessThanOrEqual(50);
+      expect(used.d1).toBeLessThanOrEqual(PLAN_BUDGETS.free.d1Queries);
       expect(used.fetches).toBeLessThanOrEqual(50);
       // Every run makes progress while monitors are due.
       expect(perRun.at(-1)).toBeGreaterThan(0);
     }
     expect(await checkedCount()).toBe(MONITORS);
-    // The first run can't fit all 30 on Free, so some waited for a later tick,
-    // but checks share the run's D1 batches, so most fit (8 when each check
-    // wrote on its own).
-    expect(perRun[0]).toBeLessThan(MONITORS);
-    expect(perRun[0]).toBeGreaterThanOrEqual(20);
+    // The first run can't fit all 60 on Free, so some waited for a later tick:
+    // one fetch each, beside the few kept for alerts. What the app tells people
+    // to expect is what a run really does.
+    expect(perRun[0]).toBe(checksPerRun(PLAN_BUDGETS.free));
     console.log(`[budget] Free plan: checks per run ${perRun.join(", ")}`);
   });
 
@@ -107,7 +106,7 @@ describe("scheduler budget", () => {
     for (let run = 0; run < 4; run++) {
       // No pause before each re-check: the budget is what's measured here.
       const used = await countedRun({}, 500, { confirmDelayMs: 0 });
-      expect(used.d1).toBeLessThanOrEqual(50);
+      expect(used.d1).toBeLessThanOrEqual(PLAN_BUDGETS.free.d1Queries);
       expect(used.fetches).toBeLessThanOrEqual(50);
       const latest = await env.DB.prepare(
         "SELECT monitors_checked AS n FROM scheduler_runs ORDER BY started_at DESC LIMIT 1",
@@ -116,13 +115,13 @@ describe("scheduler budget", () => {
     }
     console.log(`[budget] Free plan, failing checks: checks per run ${perRun.join(", ")}`);
     // Each failing check holds its re-check's fetches, so many fit (3 when each
-    // check wrote on its own) and only a run's last check, started without the
-    // hold to use the end of the budget, may have to defer its re-check.
+    // check wrote on its own) and only a run's last few, started without the
+    // hold to use the end of the budget, may have to defer their re-checks.
     expect(perRun[0]).toBeGreaterThanOrEqual(10);
     const deferred = await env.DB.prepare(
       "SELECT COALESCE(SUM(confirmations_deferred), 0) AS n FROM scheduler_runs WHERE monitors_checked > 0",
     ).first<{ n: number }>();
-    expect(deferred?.n).toBeLessThanOrEqual(perRun.filter((n) => n > 0).length + 2);
+    expect(deferred?.n).toBeLessThanOrEqual(perRun.filter((n) => n > 0).length * 3);
     const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM incidents WHERE status = 'open'").first<{
       n: number;
     }>();
@@ -150,7 +149,7 @@ describe("scheduler budget", () => {
       await runScheduled(controller, { ...env, DB: countingD1(env.DB, usage) });
       const calls = fetches.mock.calls.length;
       fetches.mockRestore();
-      expect(usage.d1).toBeLessThanOrEqual(50);
+      expect(usage.d1).toBeLessThanOrEqual(PLAN_BUDGETS.free.d1Queries);
       // Within the plan's own budget, not just Cloudflare's hard cap.
       expect(calls).toBeLessThanOrEqual(PLAN_BUDGETS.free.subrequests);
       expect(calls).toBeGreaterThan(0);
@@ -169,7 +168,7 @@ describe("alert deliveries and the Free budget", () => {
   const b64url = (buf: ArrayBuffer | Uint8Array) =>
     btoa(String.fromCharCode(...new Uint8Array(buf))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 
-  it("stays inside 50 D1 queries with Web Push devices and an email channel on every alert", async () => {
+  it("stays inside the D1 budget with Web Push devices and an email channel on every alert", async () => {
     // Three monitors fail; each alert fans out to an email channel and three
     // push devices, and a push delivery reads its device and the VAPID keys.
     await ensureVapidPublicKey(env);
