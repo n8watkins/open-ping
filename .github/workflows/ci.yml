@@ -42,6 +42,8 @@ jobs:
         run: npm run test:unit
       - name: Integration tests (workerd + D1)
         run: npm run test:integration
+      - name: Backup and restore rehearsal (docs/BACKUP.md)
+        run: npm run test:restore
       - run: npm run build
 
   e2e:
