@@ -477,7 +477,7 @@ export async function processOutbox(
         }
         sent++;
       } else if (result.deferUntil !== undefined) {
-        // The sender can't take it before then (Hosted's daily email cap):
+        // The sender can't take it before then (a daily email cap):
         // wait, without spending an attempt.
         await markDeferred(env, ids, result.deferUntil, result.error ?? "deferred");
         await recordChannelResult(env, channel.id, false, result.error ?? "deferred");

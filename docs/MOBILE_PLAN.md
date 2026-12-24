@@ -2,7 +2,7 @@
 
 Status: M1 built 2026-10-28; M2 built 2026-10-29 (the store listing waits on the owner); M3 planned.
 The owner wants people to use OpenPing from their phones: as a web app they install from the browser, and as an Android app.
-This plan covers both, for every install (self-hosted, the owner's, and Hosted), and makes "works well on a phone" a rule for all future UI work.
+This plan covers both, for every install (the owner's and everyone else's), and makes "works well on a phone" a rule for all future UI work.
 
 ## Where we are
 
@@ -32,7 +32,7 @@ Owner actions: none.
 6. **Tests.**
    Lighthouse PWA and mobile checks in CI on the built app, and a browser check of install, offline and notification-tap flows.
 
-Works the same for self-hosted installs, the owner's install and Hosted customers, because each serves the same files from its own address.
+Works the same for every install, because each serves the same files from its own address.
 
 ### M1 as built (2026-10-28)
 
@@ -56,20 +56,19 @@ For offline, stop the server (DevTools' offline switch doesn't reach the worker'
 
 ## Stage M2: OpenPing for Android in Google Play
 
-Effort: about 4 to 5 days of agent work, after Hosted wave 3 (so the app can sign in to Hosted too).
+Effort: about 4 to 5 days of agent work.
 Owner actions: a Google Play developer account (one-time $25 fee), a Firebase project for push notifications, and the store listing (name, screenshots, privacy policy link).
 
 **Approach: a small native shell (Capacitor) that opens your OpenPing.**
 
-- On first launch the app asks "Where is your OpenPing?" with two choices: "OpenPing Hosted" (sign in at the Hosted address) or "My own install" (type its address, for example `openping.n8builds.dev`).
+- On first launch the app asks "Where is your OpenPing?", and you type its address, for example `openping.n8builds.dev`.
 - It can remember several installs and switch between them, which suits people who run more than one.
 - Inside, it shows the same OpenPing web app, so every feature and every future UI improvement reaches the app without a new store release.
 - Push notifications use Firebase Cloud Messaging, because Android's in-app web view does not support Web Push: OpenPing gets a new "Android app" alert channel that sends through FCM, alongside the existing Web Push for browsers.
 - Native touches where they matter: a home-screen widget with the overall status, the notification channel settings Android expects, and biometric unlock (the app's passkey support already works through the system).
 
 **Why not a Trusted Web Activity (the usual "PWA in the Play Store" route):** a TWA is tied to one web address and proves it owns that address with a file on the site.
-That fits a single site, but OpenPing is many sites: every self-hosted install and every Hosted customer has its own address, so one TWA can't open them all.
-A TWA for Hosted alone remains an option later if the Hosted platform moves customers under one shared address.
+That fits a single site, but OpenPing is many sites: every install has its own address, so one TWA can't open them all.
 
 **Why not a full native app:** two codebases (web and native) for one product would double every UI change; the shell keeps one.
 
@@ -81,10 +80,10 @@ The full description is [ANDROID.md](./ANDROID.md); in short:
 - Loading rules (`NavigationPolicy.java`): https only, only the open install inside the app, other links in the browser, no bad certificates; install pages get only a message bridge limited to their origin, never Capacitor's.
 - Sign-in through the phone's browser for every install and every method (`/auth/app/start`, `/finish`, `/exchange`, PKCE). Passkeys inside the web view work where an install serves `assetlinks.json` (`ANDROID_APP_LINKS`).
 - Push through FCM HTTP v1 from the Worker (`FCM_SERVICE_ACCOUNT`), as an "Android app" push device; taps open the page in the right install.
-  A store build can only receive from installs holding the owner's Firebase key (the owner's and Hosted); a push relay for other self-hosted installs is a follow-up.
+  A store build can only receive from installs holding the owner's Firebase key (today, only the owner's); a push relay for other self-hosted installs is a follow-up.
 - CI (`.github/workflows/android.yml`) builds a debug APK and an unsigned release bundle on every change to the app.
 - The web app hides its Install button in the app and shows Switch OpenPing instead.
-- Not built yet: the home-screen status widget and biometric unlock from the plan above; the push relay; the Hosted choice waits on Hosted's domain (`VITE_HOSTED_DOMAIN`).
+- Not built yet: the home-screen status widget and biometric unlock from the plan above; the push relay.
 - Found and fixed on the way: push devices got no alert unless some other channel existed (#82, v0.17.1).
 - After an independent review (2026-10-29): app sign-ins only start from the app and always need a fresh sign-in, the admin gets an email for each, Settings lists every session to sign out, exchanges refuse other sites' forms, removed or turned-off phones stay that way, notification taps can't be forged by other apps, old web views can't open installs, and removing an install signs out on the server. What remains is in ANDROID.md, "Security".
 
@@ -92,7 +91,7 @@ The full description is [ANDROID.md](./ANDROID.md); in short:
 
 Decided 2026-10-31 as a later item; not built.
 
-**The gap:** the Android app's phone notifications go through Firebase with the owner's service-account key, so only installs that hold that key (the owner's and OpenPing Hosted) can notify the app.
+**The gap:** the Android app's phone notifications go through Firebase with the owner's service-account key, so only installs that hold that key (today, only the owner's) can notify the app.
 A self-hosted install can't be given the key, because anyone holding it could send notifications to every app user.
 Everything else in the app works with any install; self-hosters keep email, chat, webhook and browser push alerts.
 
@@ -100,15 +99,15 @@ Everything else in the app works with any install; self-hosters keep email, chat
 
 - A self-hosted install registers once and gets its own relay credential; the app's device registration on that install goes through the relay, which keeps the Firebase key.
 - The install sends each alert to the relay with its credential; the relay checks that the device belongs to that install, then sends through Firebase.
-- Per-install caps (for example 100 notifications a day for self-hosters, unlimited on Hosted), revocation of a misbehaving install, and no alert content stored beyond the send.
+- Per-install caps (for example 100 notifications a day), revocation of a misbehaving install, and no alert content stored beyond the send.
 - Alert text passes through the relay, so the privacy policy and the app's store listing must say so, and self-hosters opt in.
 
-**Why the app stays free for every install:** it costs the owner nothing (each OpenPing does the work), a paid-only lock is pointless in open source, and a good free app makes people more likely to choose Hosted; unlimited relay notifications are the natural Hosted perk.
+**Why the app stays free for every install:** it costs the owner nothing (each OpenPing does the work), and a paid-only lock is pointless in open source.
 
 ## Stage M3: iPhone (later, if asked)
 
 The installable web app (M1) already works on iPhone, including notifications for installed web apps on recent iOS versions.
-A store app for iPhone uses the same Capacitor shell but needs an Apple developer account ($99 a year) and APNs; do it only if Hosted customers ask.
+A store app for iPhone uses the same Capacitor shell but needs an Apple developer account ($99 a year) and APNs; do it only if people ask.
 
 ## The mobile standard (applies to every UI change from now on)
 
@@ -129,5 +128,4 @@ Every PR that changes the UI meets these, and its description says so:
 ## Order with the rest of the roadmap
 
 1. Finish the UX work (#42, #43), then M1, which touches the same files.
-2. Hosted waves 1 to 3 continue in parallel where files don't overlap (the platform lived in `platform/`, since removed).
-3. M2 after Hosted wave 3, so the Android app can offer Hosted sign-in from day one.
+2. M2.

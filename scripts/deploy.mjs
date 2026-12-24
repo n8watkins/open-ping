@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { OVERRIDES_PATH, parseJsonc } from "./prod-config.mjs";
+import { OVERRIDES_PATH, RETIRED_VARS, parseJsonc } from "./prod-config.mjs";
 
 // `npm run deploy`: build, apply the D1 migrations, deploy. It is also the
 // deploy command the Deploy to Cloudflare button and Workers Builds run
@@ -58,7 +58,7 @@ export function deploySteps({ configPath, databaseExists }) {
 /**
  * Refuses a plain deploy from a checkout that keeps its own settings in
  * deploy.local.json: that deploy would drop those settings (the canonical
- * install's landing page and waitlist), so it must go through deploy:prod.
+ * install's landing page), so it must go through deploy:prod.
  */
 export function guardPlainDeploy({ configPath, hasOverrides }) {
   if (configPath === TEMPLATE_PATH && hasOverrides) {
@@ -85,10 +85,14 @@ export function servingVersion(statusJson) {
   return versions[0]?.version_id ?? null;
 }
 
-/** Every var whose live value this deploy would change or remove. */
+/**
+ * Every var whose live value this deploy would change or remove. Dropping a
+ * retired var (scripts/prod-config.mjs) changes nothing, so it doesn't count.
+ */
 export function varChanges(live, planned) {
   return Object.entries(live)
     .filter(([name, value]) => planned[name] !== value)
+    .filter(([name]) => !(RETIRED_VARS.includes(name) && planned[name] === undefined))
     .map(([name, from]) => ({ name, from, to: planned[name] }));
 }
 

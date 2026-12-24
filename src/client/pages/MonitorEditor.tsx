@@ -15,13 +15,7 @@ import {
 import { ArrowLeft, Loader2, Plus, Save, Trash2 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { useBootstrap } from "../lib/bootstrap";
-import { useFetch } from "../lib/useFetch";
-import { defaultIntervalMinutes, fastUsage, monitorLimitReached, planLimitFromError, usePlan } from "../lib/plan-limits";
-import type { FastCandidate } from "../../shared/check-interval";
-import { PlanLimitNotice } from "../components/PlanLimitNotice";
-import { CheckIntervalPicker, type StoredEffective } from "../components/CheckIntervalPicker";
 import { checkedEveryText, intervalReasonDetail, type IntervalReason } from "../../shared/check-interval";
-import type { PlanLimitBody } from "../../shared/hosted-contract";
 import { Card } from "../components/ui/Card";
 import { cn } from "../lib/cn";
 import type { Category } from "../lib/types";
@@ -144,9 +138,6 @@ interface FormState {
   customTimezone: string;
   customDays: CustomDayRow[];
   customExcludedDates: string;
-  // Check interval (OpenPing Hosted, polled types), in minutes; null until
-  // chosen on a new monitor, which then gets the plan's default.
-  checkIntervalMinutes: number | null;
   // Alerting
   confirmFailures: ConfirmFailures;
   // Status page
@@ -276,7 +267,6 @@ function initialForm(type: MonitorType = "http"): FormState {
     customTimezone: tz,
     customDays: [],
     customExcludedDates: "",
-    checkIntervalMinutes: null,
     confirmFailures: "retry",
     categoryId: null,
     publicVisible: false,
@@ -300,9 +290,6 @@ function prefill(m: LoadedMonitor): FormState {
   base.enabled = m.enabled;
   base.categoryId = m.categoryId ?? null;
   base.confirmFailures = m.confirmFailures === "off" ? "off" : "retry";
-  if (m.type !== "heartbeat" && typeof m.intervalSeconds === "number") {
-    base.checkIntervalMinutes = Math.max(1, Math.round(m.intervalSeconds / 60));
-  }
   const pub =
     m.public && typeof m.public === "object"
       ? (m.public as Record<string, unknown>)
@@ -447,21 +434,8 @@ export default function MonitorEditor() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
-  // Hosted mode: a create the plan has no room for. Known before the form is
-  // filled in (atLimit), or answered by the server (refused, 402).
-  const plan = usePlan();
-  const { data: existing } = useFetch<{ monitors: FastCandidate[] }>(plan ? "/api/monitors" : null);
-  const atLimit = existing && !isEdit ? monitorLimitReached(plan, existing.monitors.length) : null;
-  const [refused, setRefused] = useState<PlanLimitBody | null>(null);
-  // Hosted mode: how many fast monitors the plan allows and the others use.
-  const fast = existing ? fastUsage(plan, existing.monitors, id ?? null) : null;
-  // The saved interval when editing, which the server always lets it keep.
-  const [storedInterval, setStoredInterval] = useState<number | undefined>(undefined);
   // How often the saved monitor is really checked, as the server reports it.
-  const [storedEffective, setStoredEffective] = useState<StoredEffective | undefined>(undefined);
-  // Hosted mode: how often a polled monitor is checked (a self-hosted install
-  // checks every one on each 12-minute run, so it sends none).
-  const checkIntervalMinutes = form.checkIntervalMinutes ?? (plan ? defaultIntervalMinutes(plan, fast) : 12);
+  const [storedEffective, setStoredEffective] = useState<{ intervalSeconds: number; effectiveSeconds: number; reason: IntervalReason }>();
   // Focused on submit so screen-reader + keyboard users land on the error
   // summary (which also carries role="alert").
   const errorSummaryRef = useRef<HTMLDivElement>(null);
@@ -504,7 +478,6 @@ export default function MonitorEditor() {
         const loaded = prefill(monitor);
         setForm(loaded);
         if (loaded.authType !== "none") setSavedAuth({ type: loaded.authType, url: loaded.url });
-        setStoredInterval(loaded.checkIntervalMinutes ?? undefined);
         if (monitor.type !== "heartbeat" && typeof monitor.intervalSeconds === "number" && monitor.effectiveIntervalSeconds && monitor.intervalReason) {
           setStoredEffective({
             intervalSeconds: monitor.intervalSeconds,
@@ -662,7 +635,6 @@ export default function MonitorEditor() {
       name: form.name.trim(),
       enabled: form.enabled,
       confirmFailures: form.confirmFailures,
-      ...(plan && form.type !== "heartbeat" ? { intervalSeconds: checkIntervalMinutes * 60 } : {}),
       schedule,
       categoryId: form.categoryId,
       public: publicConfig,
@@ -777,7 +749,6 @@ export default function MonitorEditor() {
     e.preventDefault();
     setSaving(true);
     setErrors([]);
-    setRefused(null);
     try {
       const payload = buildPayload();
       const result = await api<{
@@ -796,9 +767,7 @@ export default function MonitorEditor() {
           : undefined,
       });
     } catch (err) {
-      const limit = planLimitFromError(err);
-      if (limit) setRefused(limit);
-      else setErrors(errorMessages(err));
+      setErrors(errorMessages(err));
       window.scrollTo({ top: 0, behavior: "smooth" });
       // Defer to after the summary renders, then move focus to it.
       requestAnimationFrame(() => errorSummaryRef.current?.focus());
@@ -850,21 +819,9 @@ export default function MonitorEditor() {
     </div>
   );
 
-  // Hosted mode, no room on the plan: say so instead of a form that can't be saved.
-  if (atLimit) {
-    return (
-      <div className="mx-auto max-w-3xl">
-        {header}
-        <PlanLimitNotice limit={atLimit} />
-      </div>
-    );
-  }
-
   return (
     <div className="mx-auto max-w-3xl">
       {header}
-
-      {refused && <PlanLimitNotice limit={refused} className="mb-5" />}
 
       {errors.length > 0 && (
         <div
@@ -1571,24 +1528,9 @@ export default function MonitorEditor() {
           </FormCard>
         )}
 
-        {/* Check interval (OpenPing Hosted, polled types) */}
-        {plan && form.type !== "heartbeat" && (
-          <FormCard title="Check interval" description="How often OpenPing checks this monitor.">
-            <CheckIntervalPicker
-              plan={plan}
-              value={checkIntervalMinutes}
-              stored={storedInterval}
-              storedEffective={storedEffective}
-              fast={fast}
-              onChange={(minutes) => set("checkIntervalMinutes", minutes)}
-            />
-          </FormCard>
-        )}
-
-        {/* An install of your own checks every polled monitor on its 12-minute
-            schedule; say so when this one was set to another interval (brought
-            over from OpenPing Hosted). */}
-        {!plan && form.type !== "heartbeat" && storedEffective && storedEffective.reason !== "set" && (
+        {/* Every polled monitor is checked on the install's 12-minute schedule;
+            say so when this one runs at another speed than it is set to. */}
+        {form.type !== "heartbeat" && storedEffective && storedEffective.reason !== "set" && (
           <FormCard title="Check interval" description="How often OpenPing checks this monitor.">
             <p className="text-sm text-ink">{checkedEveryText(storedEffective.effectiveSeconds, storedEffective.reason)}</p>
             <p className="mt-1 text-xs text-ink-faint">

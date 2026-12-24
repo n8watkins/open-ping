@@ -68,7 +68,7 @@ Details:
   Settings > System shows each scheduler run's re-checks ("Re-checks", with how many cleared and, in the tooltip, how many waited for budget); `/api/diagnostics` returns `confirmations`, `confirmationsCleared` and `confirmationsDeferred` per run.
 - **Same location.**
   Both checks run from the same Cloudflare location, so a problem only on the path from that location still alerts.
-  A check from a second location is possible on Workers (a Durable Object created with a `locationHint` makes its fetch from where it lives) and fits the Free plan, but it needs a Durable Object binding and migration in every install and can't be tested locally, so it is left for Hosted stage 2 ([HOSTED_PLAN.md](https://github.com/n8watkins/open-ping/blob/24f85f7f7c75459733d438e663633c2b51e92c1b/docs/HOSTED_PLAN.md)).
+  Where the install has the `REGION_PROBE` Durable Object, the re-check runs from another region instead ([Second-region confirmation](./SECOND_REGION.md)).
 
 ---
 

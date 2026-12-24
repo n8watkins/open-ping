@@ -11,7 +11,7 @@ import type { MonitorState } from "../../shared/states";
  *
  * A check that keeps the state writes nothing here: D1 bills every row
  * written, and extending the open row on every check cost a row per check
- * (docs/HOSTED_PLAN.md, "Cost per customer, measured"). The per-check counts
+ * (docs/FREE_TIER.md). The per-check counts
  * live in the hourly summaries (history/rollups.ts), which every uptime,
  * response-time and check-count figure is read from; the interval's own
  * `checks`, `ok_checks` and latency columns hold only the check that opened

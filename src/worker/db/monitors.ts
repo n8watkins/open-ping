@@ -3,7 +3,7 @@ import { newId, randomToken, sha256hex } from "../lib/ids";
 import { encryptConfig, decryptConfig } from "../lib/secret-config";
 import { MONITOR_TYPES, type MonitorType } from "../../shared/states";
 import { intervalSecondsOf } from "../../shared/schemas";
-import type { FastCandidate } from "../../shared/check-interval";
+import type { IntervalCandidate } from "../lib/cadence";
 import type {
   Assertion,
   ConfirmFailures,
@@ -169,18 +169,17 @@ export async function listMonitors(env: Env): Promise<MonitorRecord[]> {
 }
 
 /**
- * What effectiveIntervals needs of every monitor (lib/monitor-intervals.ts),
+ * What shownIntervals needs of every monitor (lib/monitor-intervals.ts),
  * without reading or decrypting their configs.
  */
-export async function listIntervalCandidates(env: Env): Promise<FastCandidate[]> {
+export async function listIntervalCandidates(env: Env): Promise<IntervalCandidate[]> {
   const res = await env.DB.prepare(
-    "SELECT id, type, interval_seconds, created_at, paused, enabled FROM monitors",
-  ).all<{ id: string; type: string; interval_seconds: number; created_at: number; paused: number; enabled: number }>();
+    "SELECT id, type, interval_seconds, paused, enabled FROM monitors",
+  ).all<{ id: string; type: string; interval_seconds: number; paused: number; enabled: number }>();
   return (res.results ?? []).map((r) => ({
     id: r.id,
     type: r.type,
     intervalSeconds: r.interval_seconds,
-    createdAt: r.created_at,
     paused: r.paused === 1,
     enabled: r.enabled === 1,
   }));

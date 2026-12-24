@@ -14,7 +14,6 @@ import { defaultPasskeyName } from "../components/PasskeysCard";
 import { useBootstrap } from "../lib/bootstrap";
 import { Logo } from "../components/Logo";
 import { AddSecretHelp } from "../components/AddSecretHelp";
-import { HostedManagedScreen } from "../components/HostedManaged";
 import { cn } from "../lib/cn";
 
 interface SetupStatus {
@@ -71,29 +70,6 @@ function timezones(): string[] {
 
 const TOO_MANY_ATTEMPTS = "Too many attempts. Give it a minute and try again.";
 
-/**
- * /setup: the first-run wizard. On OpenPing Hosted the platform sets the
- * install up, so the page says so instead (the API refuses the wizard too).
- */
-export default function Setup() {
-  const { status, me } = useBootstrap();
-  if (status?.hosted) {
-    return (
-      <HostedManagedScreen
-        title="There's nothing to set up"
-        action={
-          me?.authenticated
-            ? { label: "Go to the dashboard", to: "/" }
-            : { label: "Sign in with OpenPing Hosted", href: status.hosted.signInUrl }
-        }
-      >
-        <p>OpenPing Hosted set this OpenPing up for you, so it has no setup wizard or setup token.</p>
-      </HostedManagedScreen>
-    );
-  }
-  return <SetupWizard />;
-}
-
 /** What each field the wizard saves is called on screen, and what it accepts. */
 const FIELD_ERRORS: Record<string, string> = {
   appUrl:
@@ -115,7 +91,8 @@ function saveError(cause: unknown): string {
   return `Could not save (${cause.message}). Reload the page and try again.`;
 }
 
-function SetupWizard() {
+/** /setup: the first-run wizard. */
+export default function Setup() {
   const navigate = useNavigate();
   const {
     loading: bootstrapLoading,

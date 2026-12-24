@@ -9,20 +9,13 @@ import { auth } from "./routes/auth";
 import { magicFlow } from "./routes/magic";
 import { heartbeats } from "./routes/heartbeats";
 import { feeds } from "./routes/feeds";
-import { waitlistPages } from "./routes/waitlist-pages";
+import { oldAddresses } from "./routes/old-addresses";
 import { bot } from "./routes/bot";
 import { mcp, MCP_MAX_BODY_BYTES } from "./mcp/handler";
 import { runScheduled } from "./scheduler";
-import { hostedAuth } from "./routes/hosted-auth";
-import { platformRoutes } from "./routes/platform";
 import { appSignIn } from "./routes/app-signin";
 import { assetLinks } from "./lib/android-app-links";
-import { forgetSchemaCheck, isSchemaError } from "./lib/migrate";
-import { reportUsageAfterChange } from "./lib/plan-limits";
-import { hostedGate, hostedSchemaGate, refuseWhenHosted, signOutRedirect } from "./lib/hosted";
-import { starterFetch } from "./lib/hosted-starter";
-import { HANDOFF_PATH, INTERNAL_PATH_PREFIX } from "../shared/hosted-contract";
-import { homePage, hostedSignupUrl, withLandingHead } from "./lib/home-page";
+import { homePage, withLandingHead } from "./lib/home-page";
 import { SENTRY_TUNNEL_PATH, sentryOptions, sentryTunnel, withErrorReportingMeta } from "./lib/error-reporting";
 import { isClientRoute } from "../shared/client-routes";
 import {
@@ -37,11 +30,8 @@ import {
 const app = new Hono<AppEnv>();
 
 // Hono's own error answer (a plain 500, or an HTTPException's response), plus
-// one thing: a query that found a table or column missing means the schema
-// isn't what this isolate thought, so it looks again on the next call
-// (hosted self-migration, lib/migrate.ts).
+// the report to Sentry.
 app.onError((err, c) => {
-  if (isSchemaError(err)) forgetSchemaCheck();
   if (err instanceof HTTPException) return err.getResponse();
   console.error(err);
   // A no-op unless SENTRY_DSN is set (lib/error-reporting.ts).
@@ -100,25 +90,6 @@ app.use("*", async (c, next) => {
   if (c.res) c.res = new Response(c.res.body, c.res);
 });
 
-// Hosted mode (docs/hosted/CONTRACT.md): every call must carry the platform's
-// props, which are kept on this request's context. A plain install passes
-// straight through. The paths the platform manages instead (first-run setup,
-// SETUP_TOKEN recovery, GitHub OAuth and the email magic link) answer 404
-// managed_by_platform there. The first call after an update applies the
-// bundled migrations the database is missing (lib/migrate.ts).
-app.use("*", hostedGate({ dev: isViteDev }));
-app.use("*", hostedSchemaGate);
-for (const path of [
-  "/api/setup",
-  "/api/setup/*",
-  "/api/auth/passkeys/recover/*",
-  "/api/auth/magic/*",
-  "/auth/github/*",
-  "/auth/magic/*",
-]) {
-  app.use(path, refuseWhenHosted);
-}
-
 // Bound attacker-controlled request bodies before any route parses JSON. Public
 // probe/auth/heartbeat endpoints need only tiny payloads; authenticated import
 // and configuration routes get a larger ceiling for legitimate backups.
@@ -130,8 +101,6 @@ app.use("/api/auth/magic/*", bodyLimit({ maxSize: SMALL_BODY_LIMIT, onError: pay
 app.use("/api/auth/passkeys/*", bodyLimit({ maxSize: SMALL_BODY_LIMIT, onError: payloadTooLarge }));
 app.use("/api/tools/is-it-down", bodyLimit({ maxSize: SMALL_BODY_LIMIT, onError: payloadTooLarge }));
 app.use("/api/events", bodyLimit({ maxSize: 1024, onError: payloadTooLarge }));
-app.use("/api/waitlist", bodyLimit({ maxSize: SMALL_BODY_LIMIT, onError: payloadTooLarge }));
-app.use("/waitlist/*", bodyLimit({ maxSize: SMALL_BODY_LIMIT, onError: payloadTooLarge }));
 app.use("/auth/app/*", bodyLimit({ maxSize: 4 * 1024, onError: payloadTooLarge }));
 app.use("/hb/*", bodyLimit({ maxSize: SMALL_BODY_LIMIT, onError: payloadTooLarge }));
 app.use("/mcp", bodyLimit({ maxSize: MCP_MAX_BODY_BYTES, onError: payloadTooLarge }));
@@ -140,21 +109,13 @@ app.use("/api/*", bodyLimit({ maxSize: API_BODY_LIMIT, onError: payloadTooLarge 
 
 // JSON API (auth, monitors, incidents, settings, …). Mounted before the SPA
 // fallback so API routes never get swallowed by the asset handler.
-app.use("/api/*", reportUsageAfterChange);
 // The browser's error reports, forwarded to this install's own Sentry DSN only
 // (lib/error-reporting.ts); a 404 when no DSN is set.
 app.post(SENTRY_TUNNEL_PATH, sentryTunnel);
 app.route("/api", api);
 
-// The OpenPing Hosted sign-in hand-off (hosted mode only; passes through otherwise).
-app.route(HANDOFF_PATH, hostedAuth);
-
-// The platform's internal calls: the scheduler entry and health (hosted mode
-// only, and only from the platform; passes through otherwise).
-app.route(INTERNAL_PATH_PREFIX.slice(0, -1), platformRoutes);
-
-// The pages behind the links in the Hosted waitlist's confirm email.
-app.route("/waitlist", waitlistPages);
+// Addresses the project's own site used to have.
+app.route("/", oldAddresses);
 
 // What the checker is, for site owners who find its User-Agent in their logs
 // (lib/user-agent.ts). Public, on every install.
@@ -193,9 +154,6 @@ app.get("/.well-known/assetlinks.json", (c) => {
   c.header("Cache-Control", "public, max-age=3600");
   return c.json(links);
 });
-
-// Hosted mode: a browser that just signed out goes on to the platform's sign-out.
-app.get("/login", signOutRedirect);
 
 // Everything else: serve the built SPA. `not_found_handling: single-page-application`
 // in wrangler.jsonc makes ASSETS return index.html for client-side routes.
@@ -242,7 +200,7 @@ app.all("*", async (c) => {
     let html = await shell.text();
     // On the canonical install `/` is the marketing page: write its title,
     // description and link-preview tags into the shell (lib/home-page.ts).
-    if (landing) html = withLandingHead(html, siteOrigin(c.env.APP_URL, c.req.url), hostedSignupUrl(c.env) !== null);
+    if (landing) html = withLandingHead(html, siteOrigin(c.env.APP_URL, c.req.url));
     html = withErrorReportingMeta(html, sentryDsn);
     return new Response(html, { status, headers });
   }
@@ -265,13 +223,8 @@ function siteOrigin(appUrl: string | undefined, requestUrl: string): string {
 // The per-region re-checkers for second-region confirmation (checks/region.ts).
 export { RegionProbe } from "./region-probe";
 
-// Starter mode (lib/hosted-starter.ts) verifies the platform's signed calls
-// and builds the props a dispatcher would pass; everything else goes straight
-// to the app.
-const fetchHandler = starterFetch((request, env, ctx) => app.fetch(request, env, ctx));
-
 const handler = {
-  fetch: fetchHandler,
+  fetch: (request: Request, env: Env, ctx: ExecutionContext) => app.fetch(request, env, ctx),
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runScheduled(controller, env));
   },

@@ -22,12 +22,11 @@ import {
   type SummaryCountRow,
 } from "../history/overview-analytics";
 import { loadRangeHistory } from "../history/range";
-import { CRON_CADENCE, shownIntervals, type Cadence } from "../lib/cadence";
+import { shownIntervals } from "../lib/cadence";
 import { isMonitoringDelayed } from "../lib/lease";
-import { cadenceFor } from "../lib/monitor-intervals";
+import { runCapacity } from "../lib/monitor-intervals";
 import { iconAtFor, listIconRows, refreshStaleIcons } from "../lib/favicon";
 import { requestWaitUntil } from "./monitors";
-import { hostedPlan } from "../lib/plan-limits";
 import { bucketStart } from "../history/rollups";
 import { CHECK_LOG_LENGTH_SQL, loggedChecks } from "../history/check-log";
 import { parseTimeRange, type OverviewHistoryResponse } from "../../shared/time-range";
@@ -106,7 +105,7 @@ export function monitorTarget(monitor: MonitorRecord): string | null {
 overview.get("/", async (c) => {
   const now = Date.now();
   const [body, maintenance] = await Promise.all([
-    buildOverview(c.env, now, cadenceFor(hostedPlan(c), c.env), requestWaitUntil(c)),
+    buildOverview(c.env, now, runCapacity(c.env), requestWaitUntil(c)),
     maintenanceOutlook(c.env, now),
   ]);
   return c.json({ ...body, maintenance });
@@ -207,16 +206,14 @@ export async function maintenanceOutlook(
  * The dashboard overview: every monitor's current state and 24h uptime, the
  * state counts, incident analytics, channel health and the latest scheduler
  * run. Shared by GET /api/overview and the MCP `get_status` tool, so both
- * report the same numbers. About nine D1 reads, run in parallel.
- */
-/**
- * `cadence`: how this install is scheduled (lib/monitor-intervals.ts,
- * cadenceFor), for each monitor's real check interval.
+ * report the same numbers. About nine D1 reads, run in parallel. `capacity` is
+ * how many monitors one run can check (lib/monitor-intervals.ts runCapacity),
+ * for each monitor's real check interval.
  */
 export async function buildOverview(
   env: Env,
   now: number = Date.now(),
-  cadence: Cadence = CRON_CADENCE,
+  capacity?: number,
   /** When given, stale site icons are refreshed after the response (lib/favicon.ts). */
   waitUntil?: (p: Promise<unknown>) => void,
 ) {
@@ -346,7 +343,7 @@ export async function buildOverview(
     unknown: 0,
   };
 
-  const intervals = shownIntervals(monitors, cadence);
+  const intervals = shownIntervals(monitors, capacity);
   const summaries = monitors.map((m) => {
     const st = states.get(m.id);
     const state: MonitorState = m.paused ? "paused" : (st?.state ?? "unknown");

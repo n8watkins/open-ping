@@ -74,7 +74,7 @@ export function SignInModal({
       window.clearTimeout(focusTimer);
       document.removeEventListener("keydown", onKeyDown);
       document.body.style.overflow = prevOverflow;
-      // Without scrolling, so a link that moved the page (to #pricing) stays put.
+      // Without scrolling, so a link that moved the page (to #faq) stays put.
       previousFocus.current?.focus?.({ preventScroll: true });
     };
   }, [open, onClose]);

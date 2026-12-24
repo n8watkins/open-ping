@@ -26,9 +26,6 @@ import {
 import { useFetch } from "../lib/useFetch";
 import { api, ApiError } from "../lib/api";
 import { useBootstrap } from "../lib/bootstrap";
-import { channelKindRefused, planLimitFromError, usePlan } from "../lib/plan-limits";
-import { PlanLimitNotice } from "../components/PlanLimitNotice";
-import type { PlanLimitBody } from "../../shared/hosted-contract";
 import {
   isPushSupported,
   registerServiceWorker,
@@ -505,11 +502,9 @@ function ChannelForm({
 }) {
   const isEdit = existing != null;
   const formRef = useFocusFirstField<HTMLDivElement>();
-  // Hosted mode: a new channel starts on a kind the plan includes.
-  const plan = usePlan();
   const initialType: ChannelType = isChannelType(existing?.type)
     ? existing.type
-    : (CHANNEL_TYPES.find((t) => !channelKindRefused(plan, t)) ?? "slack");
+    : (CHANNEL_TYPES[0] ?? "slack");
 
   const [type, setType] = useState<ChannelType>(initialType);
   const [name, setName] = useState(existing?.name ?? "");
@@ -525,9 +520,6 @@ function ChannelForm({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // A kind the plan doesn't include: known when it's picked, or answered by the server (402).
-  const [refused, setRefused] = useState<PlanLimitBody | null>(null);
-  const kindLimit = isEdit ? null : (refused ?? channelKindRefused(plan, type));
 
   function buildConfig(): Record<string, unknown> {
     if (type === "discord" || type === "slack" || type === "teams") return { url: url.trim() };
@@ -580,9 +572,7 @@ function ChannelForm({
       }
       onSaved();
     } catch (err) {
-      const limit = planLimitFromError(err);
-      if (limit) setRefused(limit);
-      else setError(errMessage(err, "Could not save channel."));
+      setError(errMessage(err, "Could not save channel."));
     } finally {
       setSaving(false);
     }
@@ -612,32 +602,17 @@ function ChannelForm({
         onChange={(e) => {
           setType(e.target.value as ChannelType);
           setError(null);
-          setRefused(null);
         }}
         className="input"
       >
         {CHANNEL_TYPES.map((t) => (
           <option key={t} value={t}>
             {t === "webhook" ? "Webhook" : metaFor(t).label}
-            {channelKindRefused(plan, t) ? " (upgrade)" : ""}
           </option>
         ))}
       </select>
     </Field>
   );
-
-  // Hosted mode, a kind the plan doesn't include: the way to it, not a form that can't be saved.
-  if (kindLimit) {
-    return (
-      <div ref={formRef}>
-        <div className={formClass}>
-          {head}
-          {typeField}
-          <PlanLimitNotice limit={kindLimit} />
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div ref={formRef}>
@@ -840,20 +815,17 @@ function ChannelForm({
               className="input"
             />
           </Field>
-          {/* OpenPing Hosted sends from its own verified address. */}
-          {!plan && (
-            <Field label="From address (optional)">
-              <input
-                name="from"
-                autoComplete="off"
-                value={from}
-                onChange={(e) => setFrom(e.target.value)}
-                placeholder="openping@example.com"
-                type="email"
-                className="input"
-              />
-            </Field>
-          )}
+          <Field label="From address (optional)">
+            <input
+              name="from"
+              autoComplete="off"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              placeholder="openping@example.com"
+              type="email"
+              className="input"
+            />
+          </Field>
         </>
       )}
 

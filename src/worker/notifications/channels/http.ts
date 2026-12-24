@@ -16,7 +16,7 @@ export interface SendResult {
    */
   retryAfterMs?: number;
   /**
-   * Not an attempt at all: the sender itself (OpenPing Hosted's mail, over its
+   * Not an attempt at all: the sender itself (a mail transport over its
    * daily cap) says it can't send before this time (epoch ms). The outbox
    * waits until then and keeps every attempt it had (db/outbox.ts markDeferred).
    */

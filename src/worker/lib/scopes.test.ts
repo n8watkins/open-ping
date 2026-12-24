@@ -80,7 +80,7 @@ describe("route scope table", () => {
       "GET /api/settings",
       "GET /api/data/export",
       "GET /api/admin/rekey/status",
-      "GET /api/waitlist",
+      "GET /api/events",
       "GET /api/passkeys",
     ]) {
       expect(read, key).not.toContain(ROUTE_SCOPES[key]);

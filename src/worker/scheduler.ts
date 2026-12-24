@@ -5,19 +5,8 @@ import {
   type MonitorRecord,
   type MonitorRow,
 } from "./db/monitors";
-import { isActiveAt, nextCheckAt } from "./lib/schedule";
-import {
-  alignNextCheck,
-  effectiveIntervals,
-  CRON_CADENCE,
-  dueSlackMs,
-  isUpkeepRun,
-  nextDueAt,
-  PLATFORM_RUN_RECORD_DAYS,
-  runBaseTime,
-  upkeepSlot,
-  type Cadence,
-} from "./lib/cadence";
+import { isActiveAt } from "./lib/schedule";
+import { checkIntervalSeconds, DUE_SLACK_MS } from "./lib/cadence";
 import { probeFetchLimit, runMonitorCheck } from "./checks/runner";
 import { parseDomainCache } from "./checks/domain";
 import { parseCertCache } from "./checks/cert";
@@ -36,8 +25,6 @@ import {
   planMaintenanceState,
   planScheduledOff,
   planWarmHeartbeat,
-  HEARTBEAT_DOWN_SLICE_SECONDS,
-  scheduledOffUntil,
   readWriteContext,
   STATE_COLUMNS,
   type StateRow as CheckStateRow,
@@ -52,10 +39,8 @@ import { MONTHLY_GATE_SETTINGS, sendMonthlyReport } from "./notifications/monthl
 import {
   acquireLeaseStatement,
   lastCompactedRunStatement,
-  lastRecordedRunStatement,
   runStartedAt,
   leaseHolderStatement,
-  recordFailedRunStatement,
   recordRunStartStatement,
   recordRunFinishStatement,
   releaseLease,
@@ -63,7 +48,6 @@ import {
   type RunStats,
 } from "./lib/lease";
 import { expiredAuthCleanupStatements } from "./lib/sessions";
-import { expiredWaitlistCleanupStatements } from "./db/waitlist";
 import {
   countingD1,
   MONTHLY_REPORT_D1,
@@ -91,8 +75,6 @@ const LEASE_NAME = "scheduler";
 // joined by a second one, and shorter than the 12-minute cadence, so a run that
 // died never costs the next one.
 const LEASE_TTL_MS = 11 * 60 * 1000;
-// The platform calls every minute, so a run that died must free it sooner.
-const PLATFORM_LEASE_TTL_MS = 5 * 60 * 1000;
 // Cloudflare lets an invocation wait on six connections at a time; more would
 // queue there and eat into each check's own timeout.
 const CONCURRENCY = 6;
@@ -114,7 +96,7 @@ const DELIVER_BY_MS = 10 * 60 * 1000;
 // A monitor whose next check lands within a short window after the run is run
 // now rather than slipping to the following tick (which would otherwise
 // double its effective interval whenever a run takes a moment to reach it):
-// half the gap between runs (6 minutes on the 12-minute cron), lib/cadence.ts.
+// half the gap between runs (6 minutes), lib/cadence.ts.
 // Space a run's RDAP lookups (domain monitors) this far apart: rdap.org and the
 // registries rate limit bursts (lib/pace.ts). Most domain cycles are judged from
 // the cached read and make no lookup, so this rarely costs a run any time.
@@ -143,32 +125,14 @@ async function mapLimit<T>(
   await Promise.all(workers);
 }
 
-/**
- * How a run ended, for the hosted scheduler entry (routes/platform.ts), which
- * answers the platform with it. The cron handler ignores it.
- */
-export type RunResult =
-  | { outcome: "lease_busy"; startedAt: number; d1Queries: number }
-  | {
-      outcome: "ran" | "failed";
-      startedAt: number;
-      stats: RunStats;
-      deferred: number;
-      /** When this install next has work (lib/cadence.ts nextDueAt); the platform calls then. */
-      nextDueAt: number;
-      /** Whether this run did the 12-minute upkeep and kept a run record (lib/cadence.ts isUpkeepRun). */
-      upkeep: boolean;
-    };
-
 /** Settings a run reads up front, in its first round trip. */
 const RUN_SETTINGS = [
   ...new Set(["retention", ...WEEKLY_GATE_SETTINGS, ...MONTHLY_GATE_SETTINGS]),
 ] as const;
 
 /**
- * One check cycle (PRD §9): every 12 minutes on the cron, and whenever the
- * platform calls on OpenPing Hosted (lib/cadence.ts). Acquires an execution lease, evaluates
- * each enabled monitor against its schedule, runs due polled checks
+ * One check cycle (PRD §9), every 12 minutes on the cron. Acquires an execution
+ * lease, evaluates each enabled monitor against its schedule, runs due polled checks
  * (http/dns/tcp/domain/cert) concurrently (with warm-up + retries via the runner),
  * detects missed heartbeats, applies
  * the incident lifecycle, flushes queued notifications, runs history rollups +
@@ -191,20 +155,17 @@ export async function runScheduled(
   controller: ScheduledController,
   baseEnv: Env,
   /**
-   * `cadence`: how this install is scheduled (lib/cadence.ts); the 12-minute
-   * cron unless the platform calls (routes/platform.ts). Tests only: a
-   * different budget than the plan's, a shorter re-check pause or RDAP
-   * spacing, regional stand-ins.
+   * Tests only: a different budget than the plan's, a shorter re-check pause or
+   * RDAP spacing, regional stand-ins.
    */
   opts: {
-    cadence?: Cadence;
     budget?: PlanBudget;
     confirmDelayMs?: number;
     checksStartByMs?: number;
     rdapSpacingMs?: number;
     regional?: RegionalOptions;
   } = {},
-): Promise<RunResult> {
+): Promise<void> {
   // Every D1 query this run makes is counted against the plan's budget.
   const usage: UsageCounter = { d1: 0 };
   const env: Env = { ...baseEnv, DB: countingD1(baseEnv.DB, usage) };
@@ -212,34 +173,26 @@ export async function runScheduled(
   const lease = { name: LEASE_NAME, holder: newId("lease") };
   const run = { id: newId("run"), startedAt: Date.now() };
   const now = run.startedAt;
-  const cadence = opts.cadence ?? CRON_CADENCE;
-  // What due checks are measured from (the platform's tick, lib/cadence.ts).
-  const base = runBaseTime(now, controller.scheduledTime, cadence);
-  // On the platform, one run per 12-minute slot keeps a record and does the
-  // upkeep (lib/cadence.ts); the record's insert tests the same thing in SQL.
-  const slot = cadence.kind === "platform" ? upkeepSlot(now) : undefined;
-
   // Round trip 1: take the lease, open the run record (only if the lease was
   // won), and read what the run needs. A batch is one transaction, so the run
   // record can never exist without the lease. Losing the lease wastes only the
   // reads; nothing is written.
-  const [, holderRes, , monitorsRes, statesRes, maintenanceRes, settingsRes, unnotifiedRes, recordedRes, compactedRes] =
+  const [, holderRes, , monitorsRes, statesRes, maintenanceRes, settingsRes, unnotifiedRes, compactedRes] =
     await env.DB.batch([
-      acquireLeaseStatement(env, lease.name, lease.holder, now, cadence.kind === "platform" ? PLATFORM_LEASE_TTL_MS : LEASE_TTL_MS),
+      acquireLeaseStatement(env, lease.name, lease.holder, now, LEASE_TTL_MS),
       leaseHolderStatement(env, lease.name),
-      recordRunStartStatement(env, run, controller.cron ?? null, lease, slot),
+      recordRunStartStatement(env, run, controller.cron ?? null, lease),
       listMonitorsStatement(env),
       env.DB.prepare(`SELECT monitor_id, next_check_at, last_checked_at, ${STATE_COLUMNS} FROM monitor_state`),
       listMaintenanceStatement(env),
       settingsStatement(env, RUN_SETTINGS),
       unnotifiedIncidentsStatement(env, now),
-      lastRecordedRunStatement(env),
       lastCompactedRunStatement(env),
     ]);
   const holder = (holderRes?.results?.[0] as { holder?: string } | undefined)?.holder;
   if (holder !== lease.holder) {
     console.log("[scheduler] another run holds the lease; skipping");
-    return { outcome: "lease_busy", startedAt: run.startedAt, d1Queries: usage.d1 };
+    return;
   }
 
   const tally = {
@@ -249,27 +202,13 @@ export async function runScheduled(
     confirmations: 0,
     confirmationsCleared: 0,
     confirmationsDeferred: 0,
-    /** Due monitors left for the next run (the budget, or a re-check it couldn't afford). */
-    deferred: 0,
   };
-  const lastRecordedAt = runStartedAt(recordedRes);
-  const upkeep = isUpkeepRun(now, lastRecordedAt, cadence);
-  // Times this install next has work, one or more per monitor (nextDueAt).
-  const wakes: number[] = [];
   let stats: RunStats;
   try {
-    // Each polled monitor at the interval this cadence checks it at
-    // (lib/cadence.ts): 12 minutes on the cron, its own on the platform, and
-    // never more fast monitors than the plan allows (active ones, then the oldest, keep their
-    // speed, shared/check-interval.ts).
-    // The API reports the same numbers (effectiveIntervals), so a monitor's
-    // page says how often it really runs.
+    // Each polled monitor at the cron's 12 minutes, whatever is stored
+    // (lib/cadence.ts), which is what the API reports too (shownIntervals).
     const stored = await monitorsFromRows(env, (monitorsRes?.results ?? []) as MonitorRow[]);
-    const effective = effectiveIntervals(stored, cadence);
-    const monitors = stored.map((m) => {
-      const intervalSeconds = effective.get(m.id)?.seconds ?? m.intervalSeconds;
-      return intervalSeconds === m.intervalSeconds ? m : { ...m, intervalSeconds };
-    });
+    const monitors = stored.map((m) => ({ ...m, intervalSeconds: checkIntervalSeconds(m) }));
     const settings = await settingsFromRows(
       env,
       RUN_SETTINGS,
@@ -304,8 +243,6 @@ export async function runScheduled(
         continue;
       }
       if (globalMaintenance || maintenanceMonitorIds.has(m.id)) {
-        // Looked at again one interval on, to notice the window ending.
-        wakes.push(now + Math.min(m.intervalSeconds, HEARTBEAT_DOWN_SLICE_SECONDS) * 1000);
         // Already in maintenance: nothing to write until the window ends (its
         // past next_check_at then makes it due at once).
         if (states.get(m.id)?.state === "maintenance") {
@@ -324,11 +261,9 @@ export async function runScheduled(
         // every run several D1 queries each).
         const off = states.get(m.id);
         if (off?.state === "scheduled_off" && (off.next_check_at ?? 0) > now) {
-          wakes.push(off.next_check_at!);
           tally.skipped++;
           continue;
         }
-        wakes.push(scheduledOffUntil(m, now));
         writes.push({
           group: planScheduledOff(env, m, now, off ?? null),
           done: skippedOnceWritten(`scheduled-off ${m.id}`),
@@ -347,7 +282,6 @@ export async function runScheduled(
         // The same holds when a maintenance window ends: the job may have been
         // stopped for all of it.
         if (!st || st.state === "scheduled_off" || st.state === "maintenance" || st.state === "unknown") {
-          wakes.push(now + (m.intervalSeconds + (m.graceSeconds ?? 0)) * 1000);
           writes.push({
             group: planWarmHeartbeat(env, m, now, st ?? null),
             done: skippedOnceWritten(`heartbeat warm-up ${m.id}`),
@@ -365,27 +299,10 @@ export async function runScheduled(
           // ongoing downtime accrues in the rollups. planHeartbeatMissed dedupes
           // the incident + the notification, so this does not spam alerts. It
           // re-reads the monitor's state first (below, with the other reads).
-          // Each mark credits one 12-minute slice of downtime, so on the
-          // platform, which may call every minute, one already marked missed
-          // is marked again only a slice later (the cron's runs are a slice
-          // apart already).
-          // Measured from the tick, with the same slack as a polled check, so a
-          // call delivered a few seconds late still marks it on time and the
-          // marks stay 12 minutes apart.
-          const slice = HEARTBEAT_DOWN_SLICE_SECONDS * 1000;
-          const slack = dueSlackMs(HEARTBEAT_DOWN_SLICE_SECONDS, cadence);
-          const markedAt = st.state === "down" && st.last_error === "heartbeat_missed" ? st.last_checked_at : null;
-          const nextMark = cadence.kind === "platform" && markedAt != null ? markedAt + slice : base;
-          if (nextMark - slack > base) {
-            wakes.push(nextMark - slack);
-            tally.skipped++;
-            continue;
-          }
-          wakes.push(base + slice - slack);
+          // Each mark credits one 12-minute slice of downtime, and runs are a
+          // slice apart.
           missedHeartbeats.push(m);
         } else {
-          // A beat after `now` would move the deadline, but only later.
-          wakes.push(deadline + 1);
           tally.skipped++;
         }
         continue;
@@ -393,9 +310,7 @@ export async function runScheduled(
 
       // Polled monitor (http/dns/tcp/domain/cert): due if next_check_at lands within
       // this cycle (+slack).
-      const slack = dueSlackMs(m.intervalSeconds, cadence);
-      if ((st?.next_check_at ?? 0) > base + slack) {
-        wakes.push(st!.next_check_at! - slack);
+      if ((st?.next_check_at ?? 0) > now + DUE_SLACK_MS) {
         tally.skipped++;
         continue;
       }
@@ -421,7 +336,6 @@ export async function runScheduled(
     const checksStartBy = run.startedAt + (opts.checksStartByMs ?? CHECKS_START_BY_MS);
     const leaveForNextRun = () => {
       deferred++;
-      wakes.push(now);
     };
     await mapLimit(duePolled, CONCURRENCY, async (m) => {
       if (Date.now() >= checksStartBy) return leaveForNextRun();
@@ -488,7 +402,6 @@ export async function runScheduled(
         if (outcome.confirmation === "deferred") {
           tally.confirmationsDeferred++;
           deferred++;
-          wakes.push(now);
           return;
         }
         if (outcome.confirmation) tally.confirmations++;
@@ -497,13 +410,11 @@ export async function runScheduled(
         results.push({ m, outcome, st: st ?? null });
       } catch (e) {
         tally.failures++;
-        wakes.push(now);
         console.error(`[scheduler] check ${m.id} failed`, e);
       } finally {
         ticket.end(fetchesSpent);
       }
     });
-    tally.deferred = deferred;
     if (deferred > 0) {
       tally.skipped += deferred;
       console.log(
@@ -538,30 +449,21 @@ export async function runScheduled(
 
     for (const { m, outcome, st } of results) {
       try {
-        // On the platform, the next check is one interval after this tick, on
-        // the grid the tenant's monitors share (lib/cadence.ts); on the cron,
-        // one interval after the check, as it always was.
-        const nextAt =
-          cadence.kind === "platform" ? platformNextCheck(m, base) : undefined;
-        const planned = await planCheckResult(env, m, outcome, st, ctx, { nextAt });
-        const slack = dueSlackMs(m.intervalSeconds, cadence);
+        const planned = await planCheckResult(env, m, outcome, st, ctx);
         writes.push({
           group: planned.group,
           done: (o) => {
             if (o === "none") {
               tally.failures++;
-              wakes.push(now);
               console.error(`[scheduler] check ${m.id} could not be written`);
               return;
             }
-            if (planned.nextCheckAt !== undefined) wakes.push(planned.nextCheckAt - slack);
             tally.checked++;
             if (!outcome.ok) tally.failures++;
           },
         });
       } catch (e) {
         tally.failures++;
-        wakes.push(now);
         console.error(`[scheduler] check ${m.id} failed`, e);
       }
     }
@@ -633,26 +535,20 @@ export async function runScheduled(
             { label: "outbox claim", stmt: claimDueStatement(env, claimAt, CLAIM_LIMIT) },
           ]
         : [];
-    // The upkeep, once per 12 minutes on the platform (lib/cadence.ts): only
-    // what changed since the last run whose rollups landed (history/rollups.ts).
-    const compaction = upkeep
-      ? compactionStatements(env, now, retention, runStartedAt(compactedRes), {
-          ...(cadence.kind === "platform" ? { runRecordsMs: PLATFORM_RUN_RECORD_DAYS * 86_400_000 } : {}),
-        })
-      : [];
+    // Only what changed since the last run whose rollups landed (history/rollups.ts).
+    const compaction = compactionStatements(env, now, retention, runStartedAt(compactedRes));
     const plan = await runWritePlan(
       env,
       "scheduler",
       writes.map((w) => w.group),
-      [...claim, ...compaction, ...(upkeep ? [...expiredAuthCleanupStatements(env), ...expiredWaitlistCleanupStatements(env)] : [])],
+      [...claim, ...compaction, ...expiredAuthCleanupStatements(env)],
       // Keep room for the run record and the deliveries just claimed.
       { canSpend: () => budget.canSpendD1(1 + take * NOTIFICATION_D1_COST) },
     );
     writes.forEach((w, i) => w.done(plan.groups[i]!));
     const tailResults = plan.tail;
     // Recorded on the run, so the next one starts from here only if all of it landed.
-    const compacted =
-      compaction.length > 0 && tailResults.slice(claim.length, claim.length + compaction.length).every((r) => r != null);
+    const compacted = tailResults.slice(claim.length, claim.length + compaction.length).every((r) => r != null);
 
     // Deliver what was claimed (independent; never fails the run).
     let notificationFailures = 0;
@@ -734,14 +630,8 @@ export async function runScheduled(
   // Round trip 3: record the finish and release the lease together. The count
   // includes this last batch, so it is the run's total.
   stats.d1Queries = usage.d1 + 1;
-  // A platform run that kept no record (lib/cadence.ts) still records a failure.
-  const finish = upkeep
-    ? [recordRunFinishStatement(env, run.id, run.startedAt, stats)]
-    : stats.ok
-      ? []
-      : [recordFailedRunStatement(env, run, controller.cron ?? null), recordRunFinishStatement(env, run.id, run.startedAt, stats)];
   try {
-    await env.DB.batch([...finish, releaseLeaseStatement(env, lease.name, lease.holder)]);
+    await env.DB.batch([recordRunFinishStatement(env, run.id, run.startedAt, stats), releaseLeaseStatement(env, lease.name, lease.holder)]);
   } catch (e) {
     console.error("[scheduler] could not record the run's finish", e);
     // Still release the lease, or the next tick stalls until its TTL expires.
@@ -752,19 +642,4 @@ export async function runScheduled(
   console.log(
     `[scheduler] cron=${controller.cron} checked=${stats.monitorsChecked} skipped=${stats.monitorsSkipped} failures=${stats.checkFailures} confirmations=${stats.confirmations ?? 0} cleared=${stats.confirmationsCleared ?? 0} deferred=${stats.confirmationsDeferred ?? 0} d1=${stats.d1Queries} ms=${Date.now() - run.startedAt}`,
   );
-  return {
-    outcome: stats.ok ? "ran" : "failed",
-    startedAt: run.startedAt,
-    stats,
-    deferred: tally.deferred,
-    nextDueAt: nextDueAt(run.startedAt, wakes),
-    upkeep,
-  };
-}
-
-/** A polled monitor's next check on the platform: one interval after `base`, aligned (lib/cadence.ts). */
-function platformNextCheck(m: MonitorRecord, base: number): number {
-  const next = nextCheckAt(m.schedule, new Date(base), m.intervalSeconds).getTime();
-  // Outside its schedule window it waits for the window to open, as on the cron.
-  return next === base + m.intervalSeconds * 1000 ? alignNextCheck(base, m.intervalSeconds) : next;
 }

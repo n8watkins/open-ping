@@ -13,7 +13,6 @@ import {
   XCircle,
 } from "lucide-react";
 import { useFetch } from "../lib/useFetch";
-import { usePlan } from "../lib/plan-limits";
 import { attentionDetail, degradedTitle } from "../lib/attention";
 import { monitorTypeLabel, type MonitorSummary, type OverviewResponse } from "../lib/types";
 import { useTimeRange } from "../lib/time-range";
@@ -139,9 +138,6 @@ export default function Dashboard() {
   const refresh = () => Promise.all([reload(), history.reload()]);
   const { isPending } = useUndo();
   useReloadOnUndoSettled(refresh);
-  // OpenPing Hosted checks each monitor on its own interval; an install of
-  // your own on each 12-minute run.
-  const hosted = usePlan() !== null;
 
   if (loading && !data) return <DashboardSkeleton />;
 
@@ -196,11 +192,7 @@ export default function Dashboard() {
           <EmptyState
             icon={<Activity className="size-6 text-accent" />}
             title="No monitors yet"
-            description={
-              hosted
-                ? "Add a website, API, port, DNS record, domain or cron heartbeat, and OpenPing checks it right away, then as often as you choose."
-                : "Add a website, API, port, DNS record, domain or cron heartbeat, and OpenPing checks it right away, then every 12 minutes."
-            }
+            description="Add a website, API, port, DNS record, domain or cron heartbeat, and OpenPing checks it right away, then every 12 minutes."
             action={
               <Link to="/monitors/new" className={accentButton}>
                 <Plus className="size-4" />

@@ -17,14 +17,6 @@ import {
 import { importIncidentsStatements, type ImportedIncident } from "../db/incidents";
 import { maintenanceCreateSchema } from "./maintenance";
 import { getExportableSettings } from "../db/settings";
-import {
-  hostedPlan,
-  importedCheckInterval,
-  importedFastIntervals,
-  intervalLimit,
-  monitorLimit,
-  tolerantBackupInterval,
-} from "../lib/plan-limits";
 
 /**
  * Data import/export API mounted at /api/data (PRD §23).
@@ -253,7 +245,7 @@ export function validateImport(raw: unknown): ImportValidation {
   };
 
   list("monitors")?.forEach((m, i) => {
-    const parsed = createMonitorSchema.safeParse(tolerantBackupInterval(m));
+    const parsed = createMonitorSchema.safeParse(m);
     if (parsed.success) {
       counts.monitors++;
       const { id, paused } = m as { id?: unknown; paused?: unknown };
@@ -429,21 +421,6 @@ data.post("/import", async (c) => {
     }
   }
 
-  // In hosted mode the restore must fit the plan as a whole: count the monitors
-  // it would create and refuse before creating any (lib/plan-limits.ts). A
-  // skipped one is never checked, so it doesn't count. Fast monitors past the
-  // plan's allowance are restored at 12 minutes instead (importedFastIntervals).
-  const plan = hostedPlan(c);
-  const inputs = await importedFastIntervals(
-    c.env,
-    plan,
-    creating.map((m) => importedCheckInterval(m.input, plan)),
-  );
-  const refused =
-    inputs.map((input) => intervalLimit(plan, input)).find((r) => r !== null) ??
-    (await monitorLimit(c.env, plan, inputs.length));
-  if (refused) return c.json(refused.body, refused.status);
-
   // Every write goes into one batch, which D1 runs as one transaction and
   // counts as one query: a failed import leaves nothing behind, and a big one
   // stays within the free plan's queries per request.
@@ -459,8 +436,7 @@ data.post("/import", async (c) => {
   // imported incidents reference a monitor that actually exists (avoids a
   // foreign-key failure / orphaned rows on restore into a fresh instance).
   const monitorIdMap = new Map<string, string>();
-  for (const [i, { oldId, paused }] of creating.entries()) {
-    const input = inputs[i]!; // one for each of `creating`
+  for (const [i, { oldId, paused, input }] of creating.entries()) {
     const created = await createMonitorStatements(c.env, input, { now: now + i, paused }); // keeps the backup's order
     statements.push(...created.statements);
     idByName.set(input.name, created.id);

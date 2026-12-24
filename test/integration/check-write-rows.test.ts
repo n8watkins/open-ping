@@ -12,7 +12,7 @@ import { rowsD1, type Rows } from "./d1-rows";
 
 /**
  * How many D1 rows one check writes (D1 bills each row written, its index
- * entries included: docs/HOSTED_PLAN.md, "Cost per customer, measured").
+ * entries included: docs/FREE_TIER.md).
  *
  * A passing check that changes nothing but the numbers writes the monitor's
  * state (with its next-check index entry) and adds itself to its hour's

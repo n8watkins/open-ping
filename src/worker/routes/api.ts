@@ -19,7 +19,6 @@ import { maintenance } from "./maintenance";
 import { publicStatus } from "./public";
 import { data } from "./data";
 import { isItDown } from "./is-it-down";
-import { waitlist } from "./waitlist";
 import { rekey } from "./rekey";
 import { reports } from "./reports";
 import { events } from "./events";
@@ -52,10 +51,6 @@ api.route("/public", publicStatus);
 
 // Public, UNAUTHENTICATED "is it down?" checker (SSRF-guarded + rate-limited).
 api.route("/tools/is-it-down", isItDown);
-
-// The OpenPing Hosted waitlist: public sign-up, admin list and CSV export.
-// Only accepts entries where WAITLIST_ENABLED is "true" (the canonical install).
-api.route("/waitlist", waitlist);
 
 // Landing page click counts (HOME_PAGE="landing" installs only): a public,
 // allow-listed counter and the admin totals Settings shows.

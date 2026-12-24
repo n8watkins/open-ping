@@ -186,12 +186,6 @@ describe("run", () => {
     expect(checksText({ intervalSeconds: 720, effectiveIntervalSeconds: 1440, intervalReason: "run_capacity" })).toBe(
       "every 24 minutes (more monitors than one run can check; set to every 12 minutes)",
     );
-    expect(checksText({ intervalSeconds: 60, effectiveIntervalSeconds: 720, intervalReason: "plan_minimum" })).toBe(
-      "every 12 minutes (your plan's fastest; set to every minute)",
-    );
-    expect(checksText({ intervalSeconds: 60, effectiveIntervalSeconds: 720, intervalReason: "fast_monitor_limit" })).toBe(
-      "every 12 minutes (over your plan's fast monitors; set to every minute)",
-    );
     expect(checksText({ intervalSeconds: 3600, effectiveIntervalSeconds: 720, intervalReason: "install_schedule" })).toBe(
       "every 12 minutes (this install's schedule; set to every hour)",
     );
@@ -199,14 +193,14 @@ describe("run", () => {
     expect(checksText({ intervalSeconds: 300 })).toBe("every 5 minutes");
     expect(checksText({})).toBe("-");
 
-    const monitor = { id: "mon_1", type: "http", enabled: true, paused: false, name: "API", schedule: { mode: "always" }, config: {}, intervalSeconds: 60, effectiveIntervalSeconds: 720, intervalReason: "plan_minimum" };
+    const monitor = { id: "mon_1", type: "http", enabled: true, paused: false, name: "API", schedule: { mode: "always" }, config: {}, intervalSeconds: 60, effectiveIntervalSeconds: 720, intervalReason: "install_schedule" };
     const list = await cli(["monitors", "list"], { "GET /api/monitors": [200, { monitors: [monitor] }] });
     expect(list.stdout).toContain("CHECKED");
-    expect(list.stdout).toContain("every 12 minutes (your plan's fastest; set to every minute)");
+    expect(list.stdout).toContain("every 12 minutes (this install's schedule; set to every minute)");
     const get = await cli(["monitors", "get", "mon_1"], {
       "GET /api/monitors/mon_1/detail": [200, { monitor, state: null, uptime: {} }],
     });
-    expect(get.stdout).toContain("checked    every 12 minutes (your plan's fastest; set to every minute)");
+    expect(get.stdout).toContain("checked    every 12 minutes (this install's schedule; set to every minute)");
   });
 
   it("prints JSON with --json", async () => {
@@ -278,23 +272,6 @@ describe("run", () => {
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("HTTP 400 validation");
     expect(r.stderr).toContain("config.url: Invalid URL");
-  });
-
-  it("reports a plan limit with its sentence and where to upgrade", async () => {
-    const r = await cli(["monitors", "create", "--name", "Sixth", "--url", "https://a.test"], {
-      "POST /api/monitors": [
-        402,
-        {
-          error: "plan_limit",
-          limit: "monitors",
-          message: "Your plan includes 5 monitors. Remove one or upgrade to add more.",
-          upgradeUrl: "https://app.hosted.test/billing/upgrade",
-        },
-      ],
-    });
-    expect(r.code).toBe(1);
-    expect(r.stderr).toContain("HTTP 402 plan_limit - Your plan includes 5 monitors. Remove one or upgrade to add more.");
-    expect(r.stderr).toContain("Upgrade: https://app.hosted.test/billing/upgrade");
   });
 
   it("names the missing scope when a token is refused with insufficient_scope", async () => {

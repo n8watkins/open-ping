@@ -51,6 +51,20 @@ Later versions can also send email through Cloudflare Email Service, with no API
 If you set `RESEND_API_KEY`, nothing changes: your email still goes through Resend.
 To switch, set up a sending domain ([Install, "Email"](./INSTALL.md#email)) and set `EMAIL_TRANSPORT` to `cloudflare`.
 
+## The waitlist and Hosted settings are gone
+
+OpenPing is self-host only, so versions after v0.21.0 no longer have the Hosted waitlist or the hosted mode.
+An install that still has their settings keeps working: nothing reads them, and you can remove them whenever you like.
+
+- In `wrangler.jsonc` (or `deploy.local.json`), delete any of these vars: `WAITLIST_ENABLED`, `HOSTED_SIGNUP_URL`, `TURNSTILE`, `TURNSTILE_SITE_KEY`, `TURNSTILE_HOSTNAMES`, `HOSTED_MODE`, `TENANT_ID`, `HANDOFF_PUBLIC_KEY`, `HOSTED_TRANSPORT`, `PLATFORM_URL` and `HOSTED_DEV_TENANT`.
+- If you set the `TURNSTILE_SECRET_KEY` secret, remove it with `npx wrangler secret delete TURNSTILE_SECRET_KEY`, and delete the Turnstile widget in the Cloudflare dashboard if nothing else uses it.
+- The tables `waitlist`, `waitlist_tokens`, `used_handoff_nonces`, `used_platform_call_nonces` and `support_activity` stay in the database, unused.
+  On almost every install they are empty.
+  If yours collected waitlist sign-ups, the addresses are still there: export them if you need them, then delete them with `npx wrangler d1 execute DB --remote --command "DELETE FROM waitlist_tokens; DELETE FROM waitlist"`.
+- Old links to `/waitlist` still open a page, which says the waitlist is closed.
+
+Polled monitors are checked every 12 minutes, as before; an interval saved with a monitor by an older version or a backup is ignored.
+
 ## Security migrations in `0008` and `0009`
 
 Migrations `0008_push_subscription_secrets.sql` and `0009_heartbeat_token_hash.sql` add lookup hashes that allow capability credentials to be protected without breaking existing installations.

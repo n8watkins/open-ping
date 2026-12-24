@@ -372,7 +372,7 @@ export async function markFailed(
 
 /**
  * Put a delivery off until `until` without counting an attempt: the sender
- * can't take it before then (OpenPing Hosted's mail over its daily cap,
+ * can't take it before then (a mail transport over its daily cap,
  * notifications/mail.ts), so trying sooner, or giving up after the usual
  * attempts, would only lose the alert. Like markFailed, it never touches a
  * terminal row.
