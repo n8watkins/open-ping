@@ -90,7 +90,7 @@ export function estimateUsage(input: {
   );
 
   // Rows written, index entries included, as D1 bills them (measured in
-  // test/integration/check-write-rows.test.ts and hosted-cadence.test.ts): a
+  // test/integration/check-write-rows.test.ts and cron-cadence.test.ts): a
   // passing check writes 3 (its state and its hour summary); each monitor's
   // hour summary costs 3 more when it starts and 1 when its check log is
   // cleared a day later; and each run's upkeep rewrites each monitor's day and

@@ -69,8 +69,8 @@ describe("finishing setup", () => {
     )
       .bind(await sha256hex("raw-session"), now, now + 60_000, now)
       .run();
-    const { sessionCookieName } = await import("../../src/worker/lib/sessions");
-    const res = await setup("complete", {}, { cookie: `${sessionCookieName(fresh)}=raw-session`, "x-csrf-token": "csrf" });
+    const { SESSION_COOKIE } = await import("../../src/worker/lib/sessions");
+    const res = await setup("complete", {}, { cookie: `${SESSION_COOKIE}=raw-session`, "x-csrf-token": "csrf" });
     expect(res.status).toBe(200);
   });
 

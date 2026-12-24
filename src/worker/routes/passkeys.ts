@@ -34,7 +34,6 @@ import {
 } from "../lib/passkey-ceremony";
 import { verifyAuthentication, WebAuthnError } from "../lib/webauthn";
 import { checkSetupToken } from "./setup";
-import { hostedMode } from "../lib/hosted";
 
 /**
  * Passkeys (WebAuthn) for the single administrator.
@@ -61,14 +60,11 @@ const authenticationBody = z.object({ credential: authenticationCredentialSchema
 
 /**
  * Which other ways in actually work: GitHub needs the OAuth app and an admin
- * login, email needs an admin address and Resend to send the link. In hosted
- * mode the platform's sign-in hand-off is always a way in, and the other two
- * don't exist.
+ * login, email needs an admin address and Resend to send the link.
  */
 export async function otherSignInMethods(
   env: Env,
-): Promise<{ github: boolean; email: boolean; hosted?: true }> {
-  if (hostedMode(env)) return { github: false, email: false, hosted: true };
+): Promise<{ github: boolean; email: boolean }> {
   return {
     github: !!env.GITHUB_CLIENT_ID && !!env.GITHUB_CLIENT_SECRET && !!(await getAdminGithubLogin(env)),
     email: emailConfigured(env) && !!(await getAdminEmail(env)),
@@ -130,7 +126,7 @@ passkeysAdmin.delete("/:id", async (c) => {
   const { rpId } = await relyingParty(c);
   if (target.rp_id === rpId && !all.some((p) => p.id !== id && p.rp_id === rpId)) {
     const others = await otherSignInMethods(c.env);
-    if (!others.github && !others.email && !others.hosted) return c.json({ error: "last_sign_in_method" }, 409);
+    if (!others.github && !others.email) return c.json({ error: "last_sign_in_method" }, 409);
   }
   await deletePasskey(c.env, id);
   return c.json({ ok: true });

@@ -3,8 +3,7 @@ import { escapeHtml } from "../notifications/email-layout";
 /**
  * A small server-rendered page styled like the app (the dark navy look), with
  * no script: for the few answers the Worker gives as HTML before the app can
- * load, such as a refused Hosted hand-off or the "Open the app" step of an app
- * sign-in. Every value is escaped here.
+ * load, such as the "Open the app" step of an app sign-in. Every value is escaped here.
  */
 export interface PlainPage {
   /** The tab title, before " | OpenPing". */

@@ -1,6 +1,4 @@
 import { isTimeZone, maintenanceStatus } from "../../shared/maintenance-schedule";
-import { defaultIntervalSeconds } from "../../shared/check-interval";
-import { fastMonitorAllowance, STANDARD_CHECK_MINUTES, type PlanLimits } from "../../shared/hosted-contract";
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { hasScope, toolScope, type Scope } from "../lib/scopes";
@@ -40,8 +38,7 @@ import { redactChannel } from "../routes/channels";
 import { maintenanceCreateSchema } from "../routes/maintenance";
 import type { FirstCheckResult } from "../checks/first-check";
 import { patchStatusPage } from "../routes/status-pages";
-import type { HostedPlan } from "../lib/plan-limits";
-import { cadenceFor, withInterval } from "../lib/monitor-intervals";
+import { runCapacity, withInterval } from "../lib/monitor-intervals";
 import { shownIntervals } from "../lib/cadence";
 import { checkedEveryText } from "../../shared/check-interval";
 import {
@@ -70,13 +67,6 @@ function alertSentence(requested: boolean, queued: number, error?: string): stri
   return `Queued ${queued} alert${queued === 1 ? "" : "s"}; they go out with the next check run, within 12 minutes.`;
 }
 
-/** The intervalSeconds hint's note on fast monitors, for a plan that has any. */
-function fastMonitorsHint(limits: PlanLimits): string {
-  const allowance = fastMonitorAllowance(limits);
-  if (allowance === 0 || limits.minIntervalMinutes >= STANDARD_CHECK_MINUTES) return "";
-  return ` Up to ${allowance} monitors may be checked more often than every ${STANDARD_CHECK_MINUTES} minutes (${STANDARD_CHECK_MINUTES * 60} seconds).`;
-}
-
 /** What every tool can see about the request it serves. */
 export interface ToolContext {
   env: Env;
@@ -84,10 +74,6 @@ export interface ToolContext {
   origin: string;
   /** The request's waitUntil, so a slow first check of a new monitor can finish. */
   waitUntil?: (p: Promise<unknown>) => void;
-  /** The tenant's plan in hosted mode (lib/plan-limits.ts); absent on a plain install. */
-  plan?: HostedPlan;
-  /** Hosted mode: tell the platform the monitor count changed (a create or delete). */
-  usageChanged?: () => void;
   /** The calling token's scopes: only the tools they allow are offered (lib/scopes.ts). */
   scopes: readonly Scope[];
 }
@@ -205,9 +191,6 @@ export function firstCheckText(r: FirstCheckResult | undefined): string {
 }
 
 function writeFailure(r: Extract<MonitorWriteResult, { ok: false }>): ToolResult {
-  if (r.error === "plan_limit") {
-    return fail(`${r.body.message} Upgrade: ${r.body.upgradeUrl}`, { planLimit: r.body });
-  }
   if (r.error === "not_found") return fail("No monitor has that id. Call list_monitors to find it.");
   if (r.error === "type_immutable") return fail("A monitor's type cannot change; create a new monitor instead.");
   return fail(`Invalid monitor: ${describeIssues(r.issues ?? [])}`, { issues: r.issues ?? [] });
@@ -252,7 +235,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     async () => {
       const now = Date.now();
       const [overview, open, tz] = await Promise.all([
-        buildOverview(env, now, cadenceFor(ctx.plan, env)),
+        buildOverview(env, now, runCapacity(env)),
         listIncidents(env, { status: "open", limit: "20" }),
         zone(),
       ]);
@@ -324,7 +307,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       ]);
       const byId = new Map((states.results ?? []).map((s) => [s.monitor_id, s]));
       // How often each is really checked (the scheduler's rule), among all of them.
-      const intervals = shownIntervals(all, cadenceFor(ctx.plan, env));
+      const intervals = shownIntervals(all, runCapacity(env));
       const list = all
         .filter((m) => !type || m.type === type)
         .map((m) => ({
@@ -376,7 +359,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         zone(),
       ]);
       if (!m) return fail("No monitor has that id. Call list_monitors to find it.");
-      const monitor = await withInterval(env, ctx.plan, redactMonitorForToken(m));
+      const monitor = await withInterval(env, redactMonitorForToken(m));
       const text = [
         `${m.name} [${m.id}] ${m.type}, ${m.paused ? "paused" : (state?.state ?? "unknown")}, ${m.enabled ? "enabled" : "disabled"}, ${scheduleSummary(m)}.`,
         ...(m.type === "heartbeat" ? [] : [`${checkedEveryText(monitor.effectiveIntervalSeconds, monitor.intervalReason)}.`]),
@@ -638,19 +621,6 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       .optional()
       .describe('Status page settings, e.g. {"visible":true,"name":"API","showUptime":true}.'),
     categoryId: z.string().max(64).nullable().optional().describe("Category id from list_categories, or null."),
-    // OpenPing Hosted only: a plain install checks every polled monitor on each 12-minute run.
-    ...(ctx.plan
-      ? {
-          intervalSeconds: z
-            .number()
-            .int()
-            .optional()
-            .describe(
-              `Polled monitors: seconds between checks, a whole number of minutes from ${ctx.plan.limits.minIntervalMinutes * 60} (this plan's shortest) to 86400. New monitors default to ${defaultIntervalSeconds(ctx.plan.limits.minIntervalMinutes)}.` +
-                fastMonitorsHint(ctx.plan.limits),
-            ),
-        }
-      : {}),
     assertions: z
       .array(anyObject())
       .max(50)
@@ -663,9 +633,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Create monitor",
       description: [
-        ctx.plan
-          ? "Create a monitor. Validated exactly like the web editor. Polled monitors are checked every intervalSeconds."
-          : "Create a monitor. Validated exactly like the web editor. Polled monitors run every 12 minutes.",
+        "Create a monitor. Validated exactly like the web editor. Polled monitors run every 12 minutes.",
         'http config: {"url":"https://...","method":"GET","expectedStatus":{"min":200,"max":399},"timeoutMs":30000}.',
         'heartbeat config: {"intervalSeconds":3600,"graceSeconds":300}; the result has the ping URL, shown only this once.',
         'dns: {"hostname":"example.com","recordType":"A"}. tcp: {"host":"db.example.com","port":5432}. domain: {"domain":"example.com","warnDays":30}.',
@@ -680,9 +648,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       annotations: { ...WRITE, idempotentHint: false },
     },
     async (args) => {
-      const r = await createMonitorAndCheck(env, args, ctx.waitUntil, ctx.plan);
+      const r = await createMonitorAndCheck(env, args, ctx.waitUntil);
       if (!r.ok) return writeFailure(r);
-      ctx.usageChanged?.();
       const tz = await zone();
       const monitor = presentCreatedMonitor(r.monitor, redactMonitorForToken(r.monitor));
       const pingUrl = monitor.heartbeatToken ? `${ctx.origin}/hb/${monitor.heartbeatToken}` : null;
@@ -714,10 +681,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       annotations: { ...WRITE, idempotentHint: true },
     },
     async ({ id, ...patch }) => {
-      const r = await patchMonitor(env, id, patch, { plan: ctx.plan, viaToken: true });
+      const r = await patchMonitor(env, id, patch, { viaToken: true });
       if (!r.ok) return writeFailure(r);
-      // An interval change can make it fast or not: the platform counts those.
-      if (patch.intervalSeconds !== undefined) ctx.usageChanged?.();
       const tz = await zone();
       return ok(`Updated "${r.monitor.name}" [${r.monitor.id}].`, { monitor: redactMonitorForToken(r.monitor) }, tz);
     },
@@ -924,7 +889,6 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       const m = await getMonitor(env, id);
       if (!m) return fail("No monitor has that id. Call list_monitors to find it.");
       await deleteMonitor(env, id);
-      ctx.usageChanged?.();
       return ok(`Deleted monitor "${m.name}" [${id}] and its history.`, { deleted: { id, name: m.name } }, await zone());
     },
   );

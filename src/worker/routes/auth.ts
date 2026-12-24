@@ -141,7 +141,7 @@ auth.get("/github/callback", async (c) => {
 
   if (!(await isAllowedGithubLogin(c.env, login))) {
     // On the canonical install, count visitors who tried to sign in here
-    // thinking it was an account (docs/LANDING_AND_LOGIN_PLAN.md, item 1.5).
+    // thinking it was an account.
     if (homePage(c.env) === "landing") await countEvent(c.env, "signin_not_admin").catch(() => {});
     return loginRedirect(c, base, "not_authorized");
   }

@@ -8,9 +8,7 @@ import { isValidMasterKey } from "../lib/crypto";
 import { homePage } from "../lib/home-page";
 import { countPasskeys, getPasskey } from "../db/passkeys";
 import { relyingParty } from "../lib/passkey-ceremony";
-import { hostedAccount, hostedProps, hostedStatus, markSignedOut } from "../lib/hosted";
 import { requireAuth } from "../middleware/auth";
-import { SUPPORT_RESTRICTED, auditSupportChange, isSupportSession, listSupportActivity, recordSupportActivity } from "../lib/support";
 
 /** Session/identity endpoints mounted at /api/auth. */
 export const apiAuth = new Hono<AppEnv>();
@@ -24,15 +22,12 @@ apiAuth.get("/me", async (c) => {
     session.identity_kind === "passkey"
       ? ((await getPasskey(c.env, session.identity))?.name ?? "Passkey")
       : session.identity;
-  const hosted = hostedProps(c);
   return c.json({
     authenticated: true,
     identity,
     identityKind: session.identity_kind,
     csrf: session.csrf_secret,
     expiresAt: session.expires_at,
-    // Hosted mode only: the plan and the links into the platform for Settings.
-    ...(hosted ? { hosted: hostedAccount(hosted) } : {}),
   });
 });
 
@@ -43,25 +38,6 @@ apiAuth.get("/me", async (c) => {
  */
 apiAuth.get("/status", async (c) => {
   const rp = await relyingParty(c);
-  const hosted = hostedProps(c);
-  if (hosted) {
-    // Hosted mode: the platform set this OpenPing up and signs its customer
-    // in, so there is no wizard, GitHub app or email link to offer; the
-    // customer's own passkeys still work.
-    return c.json({
-      setupComplete: true,
-      encryptionConfigured: isValidMasterKey(c.env.MASTER_KEY),
-      githubEnabled: false,
-      githubAdminConfigured: false,
-      emailAdminConfigured: false,
-      passkeyConfigured: (await countPasskeys(c.env)) > 0,
-      passkeyRpId: rp.rpId,
-      passkeyOrigin: rp.origin,
-      homePage: homePage(c.env),
-      hosted: hostedStatus(hosted),
-      appSignIn: APP_SIGNIN_VERSION,
-    });
-  }
   return c.json({
     setupComplete: (await getSetting(c.env, "setup_complete")) === "true",
     encryptionConfigured: isValidMasterKey(c.env.MASTER_KEY),
@@ -94,9 +70,7 @@ apiAuth.post("/logout", async (c) => {
     return c.json({ error: "csrf_failed" }, 403);
   }
   await destroySession(c);
-  // Hosted mode: the sign-out continues to the platform's (lib/hosted.ts).
-  const signOutUrl = markSignedOut(c);
-  return c.json(signOutUrl ? { ok: true, signOutUrl } : { ok: true });
+  return c.json({ ok: true });
 });
 
 /**
@@ -111,16 +85,9 @@ apiAuth.post("/logout-all", async (c) => {
   if (!csrf || !(await timingSafeEqual(csrf, session.csrf_secret))) {
     return c.json({ error: "csrf_failed" }, 403);
   }
-  // Support can't sign the customer out of everything (lib/support.ts).
-  if (isSupportSession(session)) {
-    await recordSupportActivity(c.env, { kind: "refused", identity: session.identity, method: "POST", path: c.req.path, status: 403 });
-    await auditSupportChange(c, { method: "POST", path: c.req.path, status: 403, refused: "sessions" });
-    return c.json(SUPPORT_RESTRICTED, 403);
-  }
   await revokeAllSessions(c.env);
   clearSessionCookie(c);
-  const signOutUrl = markSignedOut(c);
-  return c.json(signOutUrl ? { ok: true, signOutUrl } : { ok: true });
+  return c.json({ ok: true });
 });
 
 /**
@@ -135,23 +102,8 @@ apiAuth.get("/sessions", requireAuth, async (c) => {
 /** Sign one session out: a phone you lost, the app on a phone you don't recognise. */
 apiAuth.delete("/sessions/:id", requireAuth, async (c) => {
   const session = c.get("session");
-  // Support can't sign the customer out (lib/support.ts).
-  if (session && isSupportSession(session)) {
-    await recordSupportActivity(c.env, { kind: "refused", identity: session.identity, method: "DELETE", path: c.req.path, status: 403 });
-    await auditSupportChange(c, { method: "DELETE", path: c.req.path, status: 403, refused: "sessions" });
-    return c.json(SUPPORT_RESTRICTED, 403);
-  }
   const id = c.req.param("id");
   if (!/^[0-9a-f]{64}$/.test(id) || !(await revokeSession(c.env, id))) return c.json({ error: "not_found" }, 404);
   if (session?.id === id) clearSessionCookie(c);
   return c.json({ ok: true });
-});
-
-/**
- * What OpenPing Hosted support did here (lib/support.ts): its sign-ins, its
- * changes and the changes it was refused, newest first. Empty on a plain
- * install, where support never signs in.
- */
-apiAuth.get("/support-activity", requireAuth, async (c) => {
-  return c.json({ entries: await listSupportActivity(c.env) });
 });

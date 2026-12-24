@@ -129,7 +129,6 @@ export const ROUTE_SCOPES: Record<string, RouteAccess> = {
   "GET /api/admin/rekey/status": "encryption:read",
   "POST /api/admin/rekey": "encryption:edit",
   "GET /api/auth/sessions": "security:read",
-  "GET /api/auth/support-activity": "security:read",
   "GET /api/passkeys": "security:read",
   "DELETE /api/auth/sessions/:id": "security:edit",
   "POST /api/passkeys/register/options": "security:edit",

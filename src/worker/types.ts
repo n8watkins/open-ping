@@ -1,4 +1,3 @@
-import type { TenantProps } from "../shared/hosted-contract";
 import type { RegionProbe } from "./region-probe";
 import type { ApiTokenIdentity } from "./middleware/auth";
 
@@ -106,40 +105,6 @@ export interface Env {
    */
   PUBLIC_LIMITER?: RateLimit;
 
-  // --- OpenPing Hosted (docs/hosted/CONTRACT.md, section 2) ---
-  /**
-   * "1" when the platform runs this Worker as a customer's OpenPing in its
-   * dispatch namespace; unset (or anything else) on a plain install, which
-   * then behaves exactly as without these vars (lib/hosted.ts).
-   */
-  HOSTED_MODE?: string;
-  /** The tenant id this Worker was provisioned for (hosted mode only). */
-  TENANT_ID?: string;
-  /** base64url of the raw Ed25519 public key that verifies sign-in hand-offs (hosted mode only). */
-  HANDOFF_PUBLIC_KEY?: string;
-  /**
-   * Starter mode (docs/hosted/CONTRACT.md, section 10): "https" when this
-   * customer's OpenPing is an ordinary Worker the platform calls over signed
-   * HTTPS instead of through a dispatch namespace (lib/hosted-starter.ts).
-   */
-  HOSTED_TRANSPORT?: string;
-  /** Starter mode: the platform's origin, https://app.<hosted domain>, for the signed calls back. */
-  PLATFORM_URL?: string;
-  /** Starter mode secret: this tenant's own key for the signed calls; never shared with another tenant. */
-  PLATFORM_CALL_SECRET?: string;
-  /**
-   * Local development only: TenantInfo JSON that stands in for the platform's
-   * props under `npm run dev`, where no dispatcher exists. Production builds
-   * never read it (lib/hosted.ts, devTenantProps).
-   */
-  HOSTED_DEV_TENANT?: string;
-
-  /**
-   * Not a binding: in hosted mode the hosted gate sets it on this call's env to
-   * the platform's mail sender (notifications/mail.ts), valid for this call only.
-   */
-  MAIL_TRANSPORT?: import("./notifications/mail").MailTransport;
-
   /** Web Push VAPID keypair (set during PWA setup). */
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
@@ -170,19 +135,10 @@ export interface AppVariables {
   session?: SessionRow;
   /** The bearer token that authenticated this request, set by requireAuth (absent for a session). */
   token?: ApiTokenIdentity;
-  /**
-   * This call's props from the platform, in hosted mode only (set by the
-   * hosted middleware in index.ts). Valid for this request only: never keep
-   * it, or its `platform` stub, past the request.
-   */
-  hosted?: TenantProps;
 }
 
-/**
- * How a session signed in. "hosted" is the platform's sign-in hand-off for the
- * customer, "hosted_support" the same for the owner signing in to help.
- */
-export type IdentityKind = "github" | "email" | "passkey" | "hosted" | "hosted_support";
+/** How a session signed in. */
+export type IdentityKind = "github" | "email" | "passkey";
 
 /** A row in the `sessions` table. */
 export interface SessionRow {

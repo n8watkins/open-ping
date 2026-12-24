@@ -474,8 +474,6 @@ export function weekdayText(days) {
 // The words src/shared/check-interval.ts uses (intervalReasonNote), for the
 // API's intervalReason: why a monitor runs slower or faster than it is set to.
 const INTERVAL_NOTES = {
-  plan_minimum: "your plan's fastest",
-  fast_monitor_limit: "over your plan's fast monitors",
   install_schedule: "this install's schedule",
   run_capacity: "more monitors than one run can check",
 };
@@ -1057,9 +1055,7 @@ export function apiErrorMessage(method, path, status, data) {
     const issues = Array.isArray(data.issues)
       ? data.issues.slice(0, 8).map((i) => `${(i.path ?? []).join(".") || "(body)"}: ${i.message}`).join("; ")
       : "";
-    // A plan limit (OpenPing Hosted, HTTP 402) says where to upgrade.
-    const upgrade = typeof data.upgradeUrl === "string" ? `\n  Upgrade: ${data.upgradeUrl}` : "";
-    return `${head} ${data.error ?? ""}${data.message ? ` - ${data.message}` : ""}${issues ? `\n  ${issues}` : ""}${upgrade}`.trimEnd();
+    return `${head} ${data.error ?? ""}${data.message ? ` - ${data.message}` : ""}${issues ? `\n  ${issues}` : ""}`.trimEnd();
   }
   return `${head}${data ? `\n  ${String(data).slice(0, 300)}` : ""}`;
 }

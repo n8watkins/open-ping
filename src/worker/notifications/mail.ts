@@ -1,4 +1,3 @@
-import { isHostedMode, type PlatformCapability, type SendEmailError } from "../../shared/hosted-contract";
 import type { Env } from "../types";
 import { hitRateLimit } from "../db/rate-limit";
 import { sendResendEmail } from "./channels/resend";
@@ -16,24 +15,19 @@ import type { SendResult } from "./channels/http";
  *   Resend (channels/resend.ts), and one without a key through Cloudflare Email
  *   Service, the Worker's `EMAIL` send_email binding (no API key), both from the
  *   `email_from` setting. EMAIL_TRANSPORT (cloudflare or resend) picks one.
- * - In hosted mode it sends only through the platform's capability
- *   (`props.platform.sendEmail`, docs/hosted/CONTRACT.md, section 4), which
- *   picks the From address and counts the tenant's daily cap. The hosted gate
- *   puts that transport on this call's env as MAIL_TRANSPORT; the stub is valid
- *   for this call only, and so is that env.
  */
 
 /** One email, already rendered. */
 export interface OutgoingEmail {
-  /** The From address. A plain install's own; the platform ignores it and uses its verified domain. */
+  /** The From address. */
   from: string;
   to: string;
   subject: string;
   html?: string;
   text?: string;
-  /** What it is, for the platform's per-tenant metrics and cap. */
+  /** What it is, for the counts per category. */
   category: MailCategory;
-  /** Extra message headers, such as List-Unsubscribe. A plain install's transports send them; the platform's does not. */
+  /** Extra message headers, such as List-Unsubscribe. */
   headers?: Record<string, string>;
 }
 
@@ -73,7 +67,7 @@ export interface MailroomBinding {
 
 export type MailProvider = "mailroom" | "cloudflare" | "resend";
 
-/** Which provider a plain install sends with; null when none is set up. */
+/** Which provider this install sends with; null when none is set up. */
 export function mailProvider(env: Env): MailProvider | null {
   if (env.MAILROOM) return "mailroom";
   const wanted = env.EMAIL_TRANSPORT?.trim().toLowerCase();
@@ -199,80 +193,33 @@ export function mailroomTransport(env: Env, now: () => number = Date.now): MailT
   };
 }
 
-/** Resend, with the install's own key (self-host option). */
+/** Resend, with the install's own key. */
 export function resendTransport(env: Env): MailTransport {
   return {
     send: (m) => sendResendEmail(env, { from: m.from, to: m.to, subject: m.subject, html: m.html, text: m.text, headers: m.headers }),
   };
 }
 
-/** The next UTC midnight after `now`, when the platform's daily email cap starts over. */
+/** The next UTC midnight after `now`, when a daily email cap starts over. */
 export function nextUtcDay(now: number): number {
   const next = new Date(now);
   next.setUTCHours(24, 0, 0, 0);
   return next.getTime();
 }
 
-/**
- * The platform's sender (hosted mode). Its answers map onto the same result
- * every channel gives the outbox: a send over the daily cap waits for the next
- * UTC day, and an RPC that throws counts as `email_unavailable`, to retry.
- */
-export function platformTransport(platform: PlatformCapability, now: () => number = Date.now): MailTransport {
-  return {
-    async send(m) {
-      // The platform needs text; a message rendered as HTML only gets none.
-      const text = m.text ?? "";
-      let result: Awaited<ReturnType<PlatformCapability["sendEmail"]>>;
-      try {
-        result = await platform.sendEmail({
-          to: [m.to],
-          subject: m.subject,
-          text,
-          ...(m.html ? { html: m.html } : {}),
-          category: m.category,
-        });
-      } catch (error) {
-        console.error("[mail] the platform's sendEmail failed", error);
-        return { ok: false, error: "email_unavailable" satisfies SendEmailError };
-      }
-      if (result.ok) return { ok: true };
-      // A refused email carries the platform's one-sentence reason (an address
-      // that hasn't confirmed it wants this OpenPing's email), and the channel
-      // shows it as its last error, so the customer knows what to do.
-      const reason = result.error === "email_rejected" && typeof result.message === "string" ? result.message.trim().slice(0, 300) : "";
-      const failed: SendResult = { ok: false, error: reason ? `${result.error}: ${reason}` : result.error };
-      // Over the daily cap: nothing can go out before the next UTC day, so the
-      // outbox waits for it without spending an attempt (db/outbox.ts markDeferred).
-      if (result.error === "email_quota_exceeded") failed.deferUntil = nextUtcDay(now());
-      return failed;
-    },
-  };
-}
-
-/** A hosted Worker without its platform transport (it has no props): nothing to send with. */
-const unavailable: MailTransport = {
-  async send() {
-    return { ok: false, error: "email_unavailable" satisfies SendEmailError };
-  },
-};
-
-/** The transport for this call: the platform's in hosted mode, else the install's provider. */
+/** The transport of the install's provider. */
 export function mailTransport(env: Env): MailTransport {
-  if (!isHostedMode(env.HOSTED_MODE)) {
-    const provider = mailProvider(env);
-    if (provider === "mailroom") return mailroomTransport(env);
-    return provider === "resend" ? resendTransport(env) : cloudflareTransport(env);
-  }
-  return env.MAIL_TRANSPORT ?? unavailable;
+  const provider = mailProvider(env);
+  if (provider === "mailroom") return mailroomTransport(env);
+  return provider === "resend" ? resendTransport(env) : cloudflareTransport(env);
 }
 
-/** Sends one email through this call's transport. */
+/** Sends one email through the install's transport. */
 export function sendEmail(env: Env, message: OutgoingEmail): Promise<SendResult> {
   return mailTransport(env).send(message);
 }
 
 /** Can this install send email at all? (Settings and sign-in options say so.) */
 export function emailConfigured(env: Env): boolean {
-  return isHostedMode(env.HOSTED_MODE) ? !!env.MAIL_TRANSPORT : mailProvider(env) !== null;
+  return mailProvider(env) !== null;
 }
