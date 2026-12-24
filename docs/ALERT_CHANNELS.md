@@ -1,6 +1,6 @@
 # Alert channels
 
-OpenPing sends alerts to notification channels, which you add under **Integrations & API > Notification channels**, to phones and browsers through Web Push, and to the OpenPing Android app through Firebase Cloud Messaging when the install has `FCM_SERVICE_ACCOUNT` ([ANDROID.md](./ANDROID.md#push-notifications)).
+OpenPing sends alerts to notification channels, which you add under **Alerts**, to phones and browsers through Web Push, and to the OpenPing Android app through Firebase Cloud Messaging when the install has `FCM_SERVICE_ACCOUNT` ([ANDROID.md](./ANDROID.md#push-notifications)).
 The app's devices are listed with the Web Push ones and get the same alerts.
 Every channel has a **Send test** button that delivers a test alert right away and shows whether it worked.
 
@@ -61,7 +61,7 @@ It shows when the update was posted and links to the incident in OpenPing.
 Alerts go through a durable outbox.
 A failed delivery is retried up to 5 times, waiting 1, 2, 4 and then 8 minutes (at most an hour), and each cron run (every 12 minutes) sends what is due.
 When a provider rate-limits OpenPing (HTTP 429), the next attempt waits at least as long as it asked: Slack's, Teams' and Discord's `Retry-After` header, or Telegram's `retry_after`.
-The channel's row in Integrations shows the last error, for example `slack_error: no_service` or `telegram_error: Bad Request: chat not found`.
+The channel's row in **Alerts** shows the last error, for example `slack_error: no_service` or `telegram_error: Bad Request: chat not found`.
 
 ## Slack
 

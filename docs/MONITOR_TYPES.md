@@ -65,7 +65,7 @@ Details:
   If a run has no fetch left for it, the failure is not recorded at all and the monitor stays due, so the next run (12 minutes later) checks and confirms it first; an unconfirmed failure never alerts.
   See [FREE_TIER.md](./FREE_TIER.md).
 - **Where it's counted.**
-  Settings > Diagnostics shows each scheduler run's re-checks ("Re-checks", with how many cleared and, in the tooltip, how many waited for budget); `/api/diagnostics` returns `confirmations`, `confirmationsCleared` and `confirmationsDeferred` per run.
+  Settings > System shows each scheduler run's re-checks ("Re-checks", with how many cleared and, in the tooltip, how many waited for budget); `/api/diagnostics` returns `confirmations`, `confirmationsCleared` and `confirmationsDeferred` per run.
 - **Same location.**
   Both checks run from the same Cloudflare location, so a problem only on the path from that location still alerts.
   A check from a second location is possible on Workers (a Durable Object created with a `locationHint` makes its fetch from where it lives) and fits the Free plan, but it needs a Durable Object binding and migration in every install and can't be tested locally, so it is left for Hosted stage 2 ([HOSTED_PLAN.md](./HOSTED_PLAN.md)).

@@ -39,6 +39,9 @@ git pull upstream main   # resolve any conflicts, for example in wrangler.jsonc
 git push
 ```
 
+If the push is refused with `push blocked`, or a commit with `release-kit`, your clone still has this repository's contributor hooks, which `npm install` turned on in v0.21.0 and earlier.
+Turn them off once: `git config --unset core.hooksPath`.
+
 If git refuses to merge unrelated histories (a copy may start without this repository's history), add `--allow-unrelated-histories` to that first pull.
 GitHub's web interface can't sync a copy that isn't a fork, so this needs git; after the first time, `git pull upstream main && git push` is the whole upgrade.
 
@@ -71,7 +74,7 @@ Until each row is rewritten, a full D1 dump may contain those plaintext values.
 ## After upgrading
 
 - Confirm that sign-in succeeds and the monitor list loads.
-- Check **Integrations** for channel and push-device health warnings.
+- Check **Alerts** for channel and push-device health warnings.
 - Confirm that monitors containing secrets were saved after `MASTER_KEY` was configured.
 - Send a test notification to each important channel and push device.
 - Confirm that heartbeat jobs still receive `200` responses.

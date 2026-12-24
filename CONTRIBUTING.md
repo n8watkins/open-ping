@@ -16,7 +16,7 @@ bug reports, docs, tests, and features.
 
 ## Development setup
 
-Prerequisites: **Node 20+** and a Cloudflare account (for remote testing;
+Prerequisites: **Node 22.19 or newer** (24 is what CI uses) and a Cloudflare account (for remote testing;
 local dev works without one).
 
 ```bash
@@ -26,6 +26,12 @@ npm install
 cp .dev.vars.example .dev.vars   # then fill in values (see below)
 npm run db:migrate:local         # apply migrations to the local D1 database
 npm run dev                      # Vite + workerd dev server at http://localhost:5173
+```
+
+In a fork, turn on the commit-message and pre-push checks CI also runs (a clone of this repository gets them from `npm install`):
+
+```bash
+git config core.hooksPath .githooks
 ```
 
 Fill in `.dev.vars` with a valid base64-encoded 32-byte `MASTER_KEY` (`openssl rand -base64 32`) and a high-entropy `SETUP_TOKEN`.

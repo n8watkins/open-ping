@@ -41,7 +41,7 @@ Use `https://` and **no trailing slash**.
 
 A passkey is bound to the hostname of `APP_URL`, so passkeys made on the old address stop working once `APP_URL` changes.
 Before you switch, make sure you can still get in: GitHub or email sign-in, or a new `SETUP_TOKEN` for `/recover`.
-After switching, sign in on the new domain and add a passkey in **Settings > Passkeys**, then remove the old ones (they show "for <old hostname>").
+After switching, sign in on the new domain and add a passkey in **Settings > Sign-in & security**, then remove the old ones (they show "for <old hostname>").
 If passkeys were your only way in, set a new `SETUP_TOKEN` and open `https://status.example.com/recover`.
 
 If you use GitHub sign-in, the OAuth callback must match the new `APP_URL`. In **GitHub → Settings →
