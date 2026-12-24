@@ -223,7 +223,7 @@ describe("signing in to the Android app through the browser", () => {
   });
 
   it("ignores a pending sign-in cookie it didn't set (no __Host- prefix): the next sign-in goes to the dashboard", async () => {
-    // What a sibling subdomain could plant: a valid row, under the old name.
+    // What a sibling subdomain could plant: a validly signed value, under the old name.
     const attacker = new Browser(nextIp());
     await start(attacker);
     const nonce = attacker.cookies.get("__Host-op_app_signin")!;

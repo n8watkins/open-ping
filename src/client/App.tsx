@@ -71,6 +71,7 @@ function RedirectWith({ target }: { target: (search: string, hash: string) => st
  *    flash before another;
  *  - a signed-in admin: <Outlet/>, so the nested AppLayout and Dashboard
  *    render exactly as on any other admin route;
+ *  - a new install: setup;
  *  - anyone else: the HOME_PAGE choice. OpenPing's marketing page only on a
  *    "landing" install (the canonical one); everywhere else this install's
  *    own default status page, because each install belongs to its owner.
@@ -83,6 +84,8 @@ function RootIndex() {
   if (view === "loading") return <PageFallback />;
   if (view === "dashboard") return <Outlet />;
   if (view === "landing") return <Landing />;
+  // /login sends on to /setup unless an administrator is already configured.
+  if (view === "setup") return <Navigate to="/login" replace />;
   return <PublicStatus asHome />;
 }
 

@@ -3,7 +3,8 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { AppEnv, IdentityKind } from "../types";
 import { randomToken, sha256hex } from "../lib/ids";
 import { createSession, destroySession, endCurrentSession, getSession } from "../lib/sessions";
-import { hitRateLimit } from "../db/rate-limit";
+import { allowPublicCaller, PUBLIC_LIMIT_RETRY_SECONDS } from "../lib/public-limit";
+import { openState, signState } from "../lib/signed-state";
 import { timingSafeEqual } from "../lib/timing";
 import { hostedProps } from "../lib/hosted";
 import { renderPlainPage } from "../lib/plain-page";
@@ -33,8 +34,8 @@ import {
  *
  * 1. The app makes a random verifier and opens, in a Custom Tab,
  *    `GET /auth/app/start?challenge=<base64url SHA-256 of it>&state=<random>`.
- *    That remembers the pair in this browser (a `__Host-` cookie naming a
- *    row) and goes on to the normal sign-in. Always a fresh one, even when
+ *    That remembers the pair in this browser (a signed `__Host-` cookie, no
+ *    database row) and goes on to the normal sign-in. Always a fresh one, even when
  *    the browser is signed in already, and only for a request the browser
  *    started itself (Sec-Fetch-Site: none, as from an app): a link on a web
  *    page can't start it.
@@ -77,7 +78,8 @@ const PENDING_TTL_MS = 15 * 60 * 1000;
 const CODE_TTL_MS = 2 * 60 * 1000;
 const PER_IP_LIMIT = 20;
 const GLOBAL_LIMIT = 500;
-const UNKNOWN_IP = "unknown";
+/** What the pending cookie is signed for (lib/signed-state.ts). */
+const PENDING_PURPOSE = "app_signin";
 
 interface PendingSignIn {
   challenge: string;
@@ -131,18 +133,9 @@ export function exchangeAllowed(origin: string | undefined, secFetchSite: string
 }
 
 async function limited(c: Ctx): Promise<boolean> {
-  const ip = c.req.header("cf-connecting-ip") ?? UNKNOWN_IP;
-  for (const [key, limit] of [
-    [`app-signin:ip:${ip}`, PER_IP_LIMIT],
-    ["app-signin:global", GLOBAL_LIMIT],
-  ] as const) {
-    const hit = await hitRateLimit(c.env, key, limit);
-    if (!hit.allowed) {
-      c.header("Retry-After", String(hit.retryAfterSeconds));
-      return true;
-    }
-  }
-  return false;
+  if (await allowPublicCaller(c.env, "app-signin", c.req.header("cf-connecting-ip"), PER_IP_LIMIT, GLOBAL_LIMIT)) return false;
+  c.header("Retry-After", String(PUBLIC_LIMIT_RETRY_SECONDS));
+  return true;
 }
 
 function noStore(c: Ctx) {
@@ -201,14 +194,8 @@ appSignIn.get("/start", async (c) => {
     startedAt: now,
     priorSession: session?.id ?? null,
   };
-  const nonce = randomToken(24);
-  await c.env.DB.prepare(
-    `INSERT INTO auth_tokens (id, kind, data, created_at, expires_at) VALUES (?, 'app_signin', ?, ?, ?)`,
-  )
-    .bind(await sha256hex(nonce), JSON.stringify(pending), now, now + PENDING_TTL_MS)
-    .run();
   // Read by every sign-in's last redirect (afterSignInPath), so on "/".
-  setCookie(c, PENDING_COOKIE, nonce, {
+  setCookie(c, PENDING_COOKIE, await signState(c.env, PENDING_PURPOSE, pending, PENDING_TTL_MS), {
     httpOnly: true,
     secure: true,
     sameSite: "Lax",
@@ -233,17 +220,12 @@ appSignIn.get("/start", async (c) => {
 // --- 3. Finish, in the browser, once signed in -------------------------------
 appSignIn.get("/finish", async (c) => {
   noStore(c);
-  const nonce = getCookie(c, PENDING_COOKIE);
+  const cookie = getCookie(c, PENDING_COOKIE);
   deleteCookie(c, PENDING_COOKIE, { path: "/", secure: true });
-  if (!nonce) {
+  if (!cookie) {
     return startAgainPage(c, "Nothing to open", "This page continues a sign-in that started in the OpenPing app.");
   }
-  const row = await c.env.DB.prepare(
-    `DELETE FROM auth_tokens WHERE id = ? AND kind = 'app_signin' RETURNING data, expires_at`,
-  )
-    .bind(await sha256hex(nonce))
-    .first<{ data: string | null; expires_at: number }>();
-  const pending = row && row.expires_at > Date.now() ? parsePending(row.data) : null;
+  const pending = parsePending(await openState(c.env, PENDING_PURPOSE, cookie));
   if (!pending) {
     return startAgainPage(c, "This sign-in took too long", "Signing in to the app has to finish within 15 minutes.");
   }
@@ -395,27 +377,23 @@ async function sendAppSignInNotice(c: Ctx): Promise<void> {
   });
 }
 
-function parsePending(raw: string | null): PendingSignIn | null {
-  try {
-    const v = JSON.parse(raw ?? "") as Partial<PendingSignIn>;
-    if (
-      typeof v.challenge === "string" &&
-      typeof v.state === "string" &&
-      typeof v.hadSession === "boolean" &&
-      typeof v.startedAt === "number"
-    ) {
-      return {
-        challenge: v.challenge,
-        state: v.state,
-        hadSession: v.hadSession,
-        startedAt: v.startedAt,
-        priorSession: typeof v.priorSession === "string" ? v.priorSession : null,
-      };
-    }
-  } catch {
-    // An unreadable row is no sign-in.
+function parsePending(data: unknown): PendingSignIn | null {
+  const v = data as Partial<PendingSignIn> | null;
+  if (
+    typeof v?.challenge !== "string" ||
+    typeof v.state !== "string" ||
+    typeof v.hadSession !== "boolean" ||
+    typeof v.startedAt !== "number"
+  ) {
+    return null;
   }
-  return null;
+  return {
+    challenge: v.challenge,
+    state: v.state,
+    hadSession: v.hadSession,
+    startedAt: v.startedAt,
+    priorSession: typeof v.priorSession === "string" ? v.priorSession : null,
+  };
 }
 
 const IDENTITY_KINDS: readonly IdentityKind[] = ["github", "email", "passkey", "hosted"];
@@ -432,7 +410,7 @@ function parseCode(raw: string | null): AppCode | null {
       return { challenge: v.challenge, identity: v.identity, identityKind: v.identityKind };
     }
   } catch {
-    // As above.
+    // An unreadable row is no grant.
   }
   return null;
 }

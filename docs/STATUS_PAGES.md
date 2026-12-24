@@ -10,6 +10,7 @@ At a glance:
 - A monitor can belong to one **category** and be flagged to show on public pages.
 - A **status page** picks which monitors it shows (all public monitors, the public monitors in chosen categories, or a hand-picked list).
 - The single **default page** is served at `/status`; every other page gets its own slug at `/status/:slug`.
+- On a new install the default page is **off**, so `/` and `/status` say there is no public status page. Turn it on under **Status pages**, or with `op pages update sp_default --enable`.
 - Each page (default or not) can be embedded as a [widget or SVG badge](./WIDGET.md) scoped with `?slug=`.
 
 ---

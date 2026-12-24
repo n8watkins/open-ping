@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { applyD1Migrations, createExecutionContext } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import worker from "../../src/worker/index";
 import type { Env } from "../../src/worker/types";
@@ -188,38 +188,56 @@ describe("passkeys", () => {
   });
 
   it("makes each challenge single use, short-lived and bound to its browser", async () => {
+    // A synced passkey reports no counter, so only the challenge stops a replay.
+    const owner = new Browser("198.51.100.3");
+    expect((await signIn(owner, laptop)).status).toBe(200);
+    const synced = await SoftAuthenticator.create({ counter: false });
+    expect((await addPasskeyInSettings(owner, synced, "Synced")).status).toBe(201);
+
     const browser = new Browser("198.51.100.3");
     const optRes = await browser.fetch("/api/auth/passkeys/login/options", { method: "POST", json: {} });
     const { options } = await optRes.json<{ options: Options }>();
-    const credential = await laptop.authenticate(options, ORIGIN);
+    const credential = await synced.authenticate(options, ORIGIN);
     const cookie = browser.cookies.get("op_passkey")!;
 
-    // Another browser (no challenge cookie) can't answer it, and trying burns it.
+    // Another browser (no challenge cookie) can't answer it, and trying doesn't spend it.
     const thief = new Browser("198.51.100.4");
     const stolen = await thief.fetch("/api/auth/passkeys/login/verify", { method: "POST", json: { credential } });
     expect(stolen.status).toBe(400);
     expect(await stolen.json()).toEqual({ error: "challenge_invalid" });
     browser.cookies.set("op_passkey", cookie);
-    const burned = await browser.fetch("/api/auth/passkeys/login/verify", { method: "POST", json: { credential } });
-    expect(await burned.json()).toEqual({ error: "challenge_invalid" });
-
-    // Replay of a successful response.
-    const good = await signIn(browser, laptop);
-    expect(good.status).toBe(200);
+    // Two copies of the genuine answer at once: one signs in, the other is refused.
+    const verify = () => {
+      const copy = new Browser("198.51.100.3");
+      copy.cookies.set("op_passkey", cookie);
+      return copy.fetch("/api/auth/passkeys/login/verify", { method: "POST", json: { credential } });
+    };
+    const both = await Promise.all([verify(), verify()]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 400]);
+    // ...and so is a replay afterwards, even with the cookie put back.
+    const replay = await verify();
+    expect(replay.status).toBe(400);
+    expect(await replay.json()).toEqual({ error: "challenge_invalid" });
+    // A cookie with another challenge in it isn't signed by this install.
+    const forger = new Browser("198.51.100.3");
+    forger.cookies.set("op_passkey", `A${cookie.slice(1)}`);
+    const forged = await forger.fetch("/api/auth/passkeys/login/verify", { method: "POST", json: { credential } });
+    expect(await forged.json()).toEqual({ error: "challenge_invalid" });
 
     // Expired.
     const late = new Browser("198.51.100.5");
     const lateOpts = await (await late.fetch("/api/auth/passkeys/login/options", { method: "POST", json: {} })).json<{
       options: Options;
     }>();
-    await env.DB.prepare("UPDATE auth_tokens SET expires_at = ? WHERE kind = 'passkey_login'").bind(Date.now() - 1).run();
-    const expired = await late.fetch("/api/auth/passkeys/login/verify", {
-      method: "POST",
-      json: { credential: await laptop.authenticate(lateOpts.options, ORIGIN) },
-    });
+    const lateAnswer = await laptop.authenticate(lateOpts.options, ORIGIN);
+    const later = Date.now() + 5 * 60 * 1000 + 1;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+    const expired = await late.fetch("/api/auth/passkeys/login/verify", { method: "POST", json: { credential: lateAnswer } });
+    clock.mockRestore();
     expect(expired.status).toBe(400);
     expect(await expired.json()).toEqual({ error: "challenge_invalid" });
     expect(late.cookies.has("op_session")).toBe(false);
+    await env.DB.prepare("DELETE FROM passkeys WHERE name = 'Synced'").run();
   });
 
   it("rejects the wrong origin and RP ID", async () => {

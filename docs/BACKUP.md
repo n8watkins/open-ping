@@ -76,6 +76,8 @@ Import behaves as follows:
 - Monitor-scoped maintenance references are remapped to restored or reused monitors.
 - A monitor-scoped maintenance window is skipped when none of its target monitors survive the import.
 - The response reports imported and skipped maintenance counts.
+- An incident that was still open in the backup is imported as resolved at the time of the export. If the monitor is still down, its next check opens a new incident and alerts.
+- A monitor limited to channels this install doesn't have alerts every enabled channel until you choose its channels again.
 
 ### Capture restored heartbeat tokens
 
@@ -105,8 +107,13 @@ Always perform a dry run first, then securely capture the real import response b
 Use Wrangler for a complete D1 snapshot:
 
 ```bash
-npx wrangler d1 export DB --remote --output openping-d1-backup.sql
+npx wrangler d1 export DB --remote --no-data --output openping-schema.sql
+npx wrangler d1 export DB --remote --no-schema --output openping-data.sql
 ```
+
+Export the tables and the data as two files, as above, and keep them together.
+A single-file export can't be loaded back: it fills some tables before creating the ones they refer to, and stops with `no such table`.
+
 
 A full dump includes sessions, samples, summaries, encrypted values, and compatibility rows that may still be plaintext after an older upgrade.
 Treat the SQL file as highly sensitive even when `MASTER_KEY` is configured.
@@ -122,12 +129,40 @@ Heartbeat ingestion tokens are stored as SHA-256 hashes.
 A D1 dump preserves those hashes, so existing heartbeat URLs continue to work when the database is restored intact, but the raw token cannot be recovered from the dump.
 Keep the active heartbeat URL in the calling job's secret store, or rotate it after recovery.
 
+### Restore a full dump
+
+To undo a recent mistake on a database that still exists, D1's own [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) is quicker and needs no dump: it takes the database back to any minute in the last 7 days (30 on Workers Paid).
+It overwrites the database in place:
+
+```bash
+npx wrangler d1 time-travel restore DB --timestamp "2026-01-31T09:00:00Z"
+```
+
+To restore the two files, load them into a new, empty database.
+Don't run migrations on it first: the dump already holds the tables and the list of applied migrations, and loading it over them fails with `UNIQUE constraint failed`.
+
+1. Create the database, then load the tables and the data into it:
+
+   ```bash
+   npx wrangler d1 create open-ping-restored
+   npx wrangler d1 execute open-ping-restored --remote --file openping-schema.sql
+   npx wrangler d1 execute open-ping-restored --remote --file openping-data.sql
+   ```
+
+   If `create` offers to add the database to your configuration, decline.
+2. Point OpenPing at it: set the `DB` binding's `database_name` to `open-ping-restored` in `wrangler.jsonc`.
+   If you use `deploy.local.json`, set its `database_id` to the id `create` printed.
+3. Make sure the Worker has the `MASTER_KEY` the dump was sealed with, then deploy as you do for an [upgrade](./UPGRADE.md), which also applies any migrations newer than the dump.
+4. Check your monitors and channels in the app before you delete the old database.
+
+`npm run test:restore` rehearses the export and restore against a throwaway local database.
+
 ## What to back up
 
 | Item | Tool | Notes |
 | --- | --- | --- |
 | Portable configuration and public-safe history | `GET /api/data/export` | Credentials removed, but operational metadata remains sensitive |
-| Complete database | `wrangler d1 export` | Sensitive snapshot containing encrypted and possibly legacy plaintext rows |
+| Complete database | `wrangler d1 export`, twice (tables, then data) | Sensitive snapshot containing encrypted and possibly legacy plaintext rows |
 | `MASTER_KEY` and other Worker secrets | Your secret manager | Required separately because Worker secrets are outside D1; keep a rotated-out key as long as exports taken before the rotation |
 | Active heartbeat URLs | The calling job's secret manager | Raw tokens cannot be recovered from their D1 hashes |
 

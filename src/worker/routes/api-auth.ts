@@ -67,7 +67,7 @@ apiAuth.get("/status", async (c) => {
   return c.json({
     setupComplete: (await getSetting(c.env, "setup_complete")) === "true",
     encryptionConfigured: isValidMasterKey(c.env.MASTER_KEY),
-    githubEnabled: !!c.env.GITHUB_CLIENT_ID,
+    githubEnabled: !!c.env.GITHUB_CLIENT_ID && !!c.env.GITHUB_CLIENT_SECRET,
     githubAdminConfigured: !!(await getAdminGithubLogin(c.env)),
     emailAdminConfigured: !!(await getAdminEmail(c.env)),
     // Passkey sign-in is offered only on installs that have one, and only on

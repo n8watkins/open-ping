@@ -118,7 +118,7 @@ async function setupStatus(env: Env) {
     passkeyRpId: await configuredRpId(env),
     setupComplete: await isSetupComplete(env),
     encryptionConfigured: isValidMasterKey(env.MASTER_KEY),
-    githubEnabled: !!env.GITHUB_CLIENT_ID,
+    githubEnabled: !!env.GITHUB_CLIENT_ID && !!env.GITHUB_CLIENT_SECRET,
     githubAdminConfigured: !!(await getAdminGithubLogin(env)),
     emailAdminConfigured: !!(await getAdminEmail(env)),
     emailConfigured: emailConfigured(env),
@@ -189,8 +189,15 @@ setup.post("/complete", async (c) => {
   if (!status.encryptionConfigured) {
     return c.json({ error: "master_key_required" }, 400);
   }
-  if (!status.githubAdminConfigured && !status.emailAdminConfigured && status.passkeyCount === 0) {
-    return c.json({ error: "no_admin_configured" }, 400);
+  // Finishing locks the wizard and spends the setup token, so it takes a way
+  // in that is known to work: a passkey, or a session (the owner has already
+  // signed in with GitHub or an email link). A saved username or address alone
+  // proves nothing: without an OAuth app or a sending domain it can't sign in.
+  if (status.passkeyCount === 0 && !(await getSession(c))) {
+    return c.json(
+      { error: status.githubAdminConfigured || status.emailAdminConfigured ? "sign_in_untested" : "no_admin_configured" },
+      400,
+    );
   }
   if (!status.timezone) {
     return c.json({ error: "timezone_required" }, 400);

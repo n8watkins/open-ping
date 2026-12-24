@@ -38,7 +38,7 @@ OpenPing uses it as an AES-256-GCM key with a fresh random 12-byte nonce for eve
 Ciphertext is stored in the versioned form `v2:<key id>:<base64 nonce>:<base64 ciphertext and tag>`.
 The key id is 8 hex characters derived from the key with HMAC-SHA-256 over a fixed label.
 It is not secret, it cannot be used to recover the key, and it tells OpenPing which key sealed a value without trying each one.
-Settings > Encryption keys shows the id of the current key, so you can tell keys apart without ever displaying one.
+Settings > Sign-in & security shows the id of the current key, so you can tell keys apart without ever displaying one.
 
 Releases before key ids wrote `v1:<base64 nonce>:<base64 ciphertext and tag>`.
 Those values stay readable: OpenPing tries `MASTER_KEY` first and then `MASTER_KEY_PREVIOUS`.
@@ -100,6 +100,8 @@ D1 necessarily retains operational and account metadata in plaintext, including:
 - Session administrator identity, CSRF secret, expiry, last-seen time, IP address, and user agent.
 - Passkey public keys (COSE), credential ids, names, signature counters, hostnames and timestamps, and the admin's random WebAuthn user handle (`passkey_user_handle`).
   A public key can only verify signatures; it can't be used to sign in.
+- The key that signs the state of a sign-in in progress (`signin_state_key`), never returned by the API or exported.
+  It can't sign anyone in: that still takes the passkey, the email link or GitHub.
 - Authentication-token metadata such as a magic-link email address, even though the bearer token itself is hashed.
 - Rate-limit keys and counters, which can include client IP addresses.
 - On OpenPing Hosted only, the nonces of used sign-in hand-offs (`used_handoff_nonces`), kept about two minutes ([OpenPing Hosted sign-in](#openping-hosted-sign-in)).
@@ -119,7 +121,7 @@ Compatibility upgrades therefore happen as records are used:
 - An older notification-channel capability URL or secret is encrypted the next time that channel is read or updated with `MASTER_KEY` configured.
 - An older plaintext notification outbox payload is encrypted when the dispatcher claims it for delivery.
 
-For immediate hardening after an upgrade, configure `MASTER_KEY` and click **Re-encrypt now** in Settings > Encryption keys (or call `POST /api/admin/rekey`, below).
+For immediate hardening after an upgrade, configure `MASTER_KEY` and click **Re-encrypt now** in Settings > Sign-in & security (or call `POST /api/admin/rekey`, below).
 The pass encrypts every legacy plaintext value in the classes above at once.
 That includes an unsealed monitor configuration, a plaintext VAPID private key generated before `MASTER_KEY` was configured, and a Web Push subscription from before migration 0008, which also receives its endpoint digest.
 Heartbeat tokens are hashes rather than ciphertext, so rotate any legacy plaintext heartbeat token from the monitor detail screen.
@@ -167,7 +169,7 @@ These steps rotate a production install deployed with `npm run deploy:prod`.
 Run `node scripts/prod-config.mjs` first, so the gitignored `.wrangler.prod.jsonc` exists, and pass `-c .wrangler.prod.jsonc` to every Wrangler command.
 A template install without `deploy.local.json` can drop the `-c` flag.
 
-1. Deploy a release that includes key rotation, and confirm that Settings > Encryption keys shows a current key id.
+1. Deploy a release that includes key rotation, and confirm that Settings > Sign-in & security shows a current key id.
 2. Back up D1 and keep the file with the current key, because only that key can decrypt it:
 
    ```bash
@@ -187,7 +189,7 @@ A template install without `deploy.local.json` can drop the `-c` flag.
    npx wrangler secret put MASTER_KEY_PREVIOUS -c .wrangler.prod.jsonc
    ```
 
-   Settings > Encryption keys should now show the same id for the current and the previous key.
+   Settings > Sign-in & security should now show the same id for the current and the previous key.
    Setting the previous key first means there is never a moment in which stored values are unreadable.
 5. Set `MASTER_KEY` to the **new** key:
 
@@ -196,7 +198,7 @@ A template install without `deploy.local.json` can drop the `-c` flag.
    ```
 
    The current key id changes, the badge reads "Rotation in progress", and everything keeps working through the previous key.
-6. Run the re-encryption pass: click **Re-encrypt now** in Settings > Encryption keys, or loop the API:
+6. Run the re-encryption pass: click **Re-encrypt now** in Settings > Sign-in & security, or loop the API:
 
    ```bash
    cursor=null
@@ -242,17 +244,17 @@ Set a fresh key so that new values are protected again:
 
 1. Back up D1 as in step 2 above, even though some of it is unreadable.
 2. Generate a new key, save it in your secret manager, and set it as `MASTER_KEY` without setting `MASTER_KEY_PREVIOUS`.
-3. Open Settings > Encryption keys, or `GET /api/admin/rekey/status`, for the list of unreadable values by storage class, row id and field.
+3. Open Settings > Sign-in & security, or `GET /api/admin/rekey/status`, for the list of unreadable values by storage class, row id and field.
 4. Fix each storage class that is listed:
 
    - **Monitor configuration:** the whole configuration of each listed monitor is unreadable, so its checks fail until it is fixed.
      Open the monitor's edit page, enter the URL again along with its headers, body and credentials, and save.
      History, schedule and notification settings are kept.
-   - **Notification channel secrets:** in Integrations, edit each listed Discord, Slack, Teams or webhook channel and enter the URL again, or a Telegram channel's bot token.
+   - **Notification channel secrets:** in Alerts, edit each listed Discord, Slack, Teams or webhook channel and enter the URL again, or a Telegram channel's bot token.
      Until then its deliveries fail with `channel_secret_unreadable` and nothing is sent.
      Re-enter a webhook's HMAC secret as well, because a blank secret keeps the unreadable one, which the status still lists.
    - **VAPID private key:** Web Push cannot sign messages, and existing browser subscriptions belong to the old key pair.
-     Delete the stored key pair, generate a new one under Integrations, and subscribe each device again.
+     Delete the stored key pair, generate a new one under Alerts, and subscribe each device again.
    - **Web Push subscriptions:** the device list fails to load while an unreadable subscription exists, so delete the listed rows directly.
    - **Notification outbox payloads:** a pending delivery fails closed and is never sent, and delivered history is unreadable but harmless.
      Delete the listed rows if you want the status to read clean.
@@ -276,7 +278,9 @@ Verification is implemented with Web Crypto only, in `src/worker/lib/webauthn.ts
 - **Relying party.** The RP ID is the hostname of `APP_URL` (or the wizard's `app_url`; before either exists, the request's own host) and the expected origin is that origin exactly.
   A passkey therefore works only on that hostname: one made on `openping.n8builds.dev` does not work on `open-ping.<subdomain>.workers.dev`, and changing `APP_URL` strands every existing passkey (sign in another way, or recover, and add new ones).
   Each passkey records the RP ID it was made for.
-- **Challenges** are 32 random bytes, stored in `auth_tokens` only as a SHA-256 id, valid for 5 minutes, and consumed with one `DELETE ... RETURNING`, so each can be answered once; a failed answer spends it too.
+- **Challenges** are 32 random bytes, valid for 5 minutes, and work once.
+  One for adding a passkey is stored in `auth_tokens` only as a SHA-256 id and consumed with one `DELETE ... RETURNING`; a failed answer spends it too.
+  One for signing in is kept in a signed cookie, so asking for it writes nothing, and its id is recorded when a genuine passkey answers it, which refuses a replay.
   They are also bound to the browser that asked for them with an HttpOnly, Secure, `SameSite=Strict` cookie that must match in constant time.
 - **Checks on every ceremony:** client data type, challenge and origin (and not `crossOrigin`); the RP ID hash; user presence **and user verification** (a PIN, biometric or device unlock); ES256 (P-256) or RS256 (2048-bit or larger) keys only.
   Sign-in and recovery POSTs from another `Origin` are refused before any work.
@@ -285,7 +289,7 @@ Verification is implemented with Web Crypto only, in `src/worker/lib/webauthn.ts
   The returned user handle must be this install's.
   A signature counter must increase whenever either side is non-zero, and the update is a compare-and-swap, so a cloned authenticator or a replayed counter is refused; synced passkeys report 0 and are allowed.
   A successful sign-in creates exactly the same session as GitHub and email (cookie, CSRF secret, 30 days).
-- **Rate limits:** sign-in options and verification share 30 a minute per IP and 600 a minute in total; recovery allows 5 a minute per IP and 20 in total.
+- **Rate limits:** sign-in options and verification share 30 a minute per IP and 600 a minute in total; recovery allows 5 a minute per IP and 20 in total ([Limits on public routes](#limits-on-public-routes)).
 - **Registration** needs a signed-in browser session with its CSRF token (not the `API_TOKEN`), or, during first-run setup, the `SETUP_TOKEN`.
 - **Removal** of a passkey ends every session signed in with it.
   A passkey for the current hostname can't be removed while it is the only working way in (no other passkey for that hostname, no GitHub app plus admin login, and no admin email plus `RESEND_API_KEY`).
@@ -300,7 +304,7 @@ Otherwise the Cloudflare account is the root of trust:
 1. Set a new random `SETUP_TOKEN`: `npx wrangler secret put SETUP_TOKEN`, or the dashboard's Variables and Secrets.
 2. Open `/recover` on the install's own address, enter the token, and create a passkey; you are signed in.
    Recovery signs out every other session first, whichever way it signed in, so a device that lost control or a stolen cookie no longer works.
-3. Review Settings > Passkeys and remove every passkey you no longer have or don't recognize: a lost device's passkey still works until it is removed.
+3. Review Settings > Sign-in & security and remove every passkey you no longer have or don't recognize: a lost device's passkey still works until it is removed.
 
 Recovery accepts only a token whose hash differs from `setup_token_spent_hash`, then stores the new hash, so each token works once and the token that set the install up never does.
 On installs finished before passkeys existed nothing is recorded yet: the first passkey registration records the token set at that time, and recovery refuses until a new one is set.
@@ -343,6 +347,13 @@ Back up these items separately:
 
 See [Backup and restore](./BACKUP.md) for export and import commands.
 
+## Limits on public routes
+
+"Is it down?", GitHub, email, passkey and Android app sign-in, and passkey recovery can be called by anyone, so they are limited per client IP (for IPv6, its /64) and in total.
+These counters use Cloudflare's Rate Limiting binding (`PUBLIC_LIMITER`), never D1, and starting a sign-in keeps its state in a signed, expiring cookie instead of a row: the free plan stops all database queries, and so monitoring, after 100,000 rows written in a day, and a stranger must not be able to cause that.
+The binding is approximate and counts per Cloudflare location; without it, the limits are counted in the Worker's memory.
+Asking for an email link writes only for the administrator's own address, at most once a minute.
+
 ## The `/mcp` endpoint
 
 The [MCP server](./MCP.md) at `/mcp` is a second way in with the same administrator power as the REST API.
@@ -376,6 +387,7 @@ The **Developers** page creates named, scoped tokens for the CLI, MCP clients an
 - Only its SHA-256 hash is stored (`api_tokens.token_hash`); the token is shown once, in the response that creates it, which is sent with `Cache-Control: no-store`.
 - Listing, creating and revoking tokens need a signed-in browser session (with its CSRF token for changes), so no token, not even an admin one or `API_TOKEN`, can mint a broader or longer-lived replacement, see the others or revoke them.
   A token can only describe itself (`GET /api/api-tokens/self`).
+- Changing the installation URL (`app_url`) needs a signed-in browser session too: sign-in links are built on it, so whoever sets it would receive the administrator's next one.
 - Each token may make 120 REST calls a minute (`rate_limits`); more get `429` with `Retry-After`.
 - Revoking keeps the row as an audit record (`revoked_at`) and overwrites its hash, so the token stops working on the next request.
 - Rollback safety: tokens created since migration 0029 store their hash as `v2:<hex>`, and a revoked token's hash is replaced, so an older OpenPing, which ignores scopes and expiry, matches neither and refuses them instead of treating them as admin.

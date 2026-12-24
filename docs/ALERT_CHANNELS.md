@@ -1,6 +1,6 @@
 # Alert channels
 
-OpenPing sends alerts to notification channels, which you add under **Integrations & API > Notification channels**, to phones and browsers through Web Push, and to the OpenPing Android app through Firebase Cloud Messaging when the install has `FCM_SERVICE_ACCOUNT` ([ANDROID.md](./ANDROID.md#push-notifications)).
+OpenPing sends alerts to notification channels, which you add under **Alerts**, to phones and browsers through Web Push, and to the OpenPing Android app through Firebase Cloud Messaging when the install has `FCM_SERVICE_ACCOUNT` ([ANDROID.md](./ANDROID.md#push-notifications)).
 The app's devices are listed with the Web Push ones and get the same alerts.
 Every channel has a **Send test** button that delivers a test alert right away and shows whether it worked.
 
@@ -10,7 +10,7 @@ Every channel has a **Send test** button that delivers a test alert right away a
 | Microsoft Teams | A Workflows webhook URL | The URL |
 | Discord | A channel webhook URL | The URL |
 | Telegram | A bot token and a chat id | The bot token |
-| Email | A recipient address (sent through Resend) | Nothing (needs `RESEND_API_KEY`) |
+| Email | A recipient address (sent through Cloudflare Email or Resend, see [Install, "Email"](./INSTALL.md#email)) | Nothing |
 | Webhook | Any https URL, plus an optional signing secret | The URL and the secret |
 
 Secrets are encrypted at rest under `MASTER_KEY`, are never sent back to the browser, the CLI or an MCP client, and are covered by a `MASTER_KEY` rotation (see [Security](./SECURITY.md)).
@@ -61,7 +61,7 @@ It shows when the update was posted and links to the incident in OpenPing.
 Alerts go through a durable outbox.
 A failed delivery is retried up to 5 times, waiting 1, 2, 4 and then 8 minutes (at most an hour), and each cron run (every 12 minutes) sends what is due.
 When a provider rate-limits OpenPing (HTTP 429), the next attempt waits at least as long as it asked: Slack's, Teams' and Discord's `Retry-After` header, or Telegram's `retry_after`.
-The channel's row in Integrations shows the last error, for example `slack_error: no_service` or `telegram_error: Bad Request: chat not found`.
+The channel's row in **Alerts** shows the last error, for example `slack_error: no_service` or `telegram_error: Bad Request: chat not found`.
 
 ## Slack
 
@@ -184,8 +184,16 @@ An incident update looks like this:
 Each alert is queued once per channel, keyed by its event, its incident (or update) and the channel.
 A delivery that failed is retried, so a receiver that took a request but answered with an error can get it again; drop duplicates by `update.id`, or by `incidentId` and `event` (for a grouped alert, those of each of `group.monitors`).
 
+## Limiting a monitor to chosen channels
+
+A monitor alerts every enabled channel unless its `notify.channels` lists channel ids (`op monitors ... --channels id1,id2`, the API or MCP).
+An id that doesn't exist is refused when you save the monitor.
+If every channel a monitor was limited to is later deleted, or is missing after a restore, the monitor alerts every enabled channel again, so an outage is never silent.
+A channel that is only turned off still counts: a monitor limited to it stays quiet until you turn it back on.
+
 ## Backups
 
 The JSON export (`/api/data/export`) does not include notification channels of any type, so it never contains a webhook URL, signing secret or bot token.
 After restoring into a new install, add the channels again and re-select them on monitors that were limited to chosen channels.
+Until you do, those monitors alert every enabled channel, as described in [Limiting a monitor to chosen channels](#limiting-a-monitor-to-chosen-channels).
 A full D1 export does contain them, encrypted; see [Backup and restore](./BACKUP.md).

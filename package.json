@@ -6,7 +6,7 @@
   "type": "module",
   "private": true,
   "engines": {
-    "node": ">=20"
+    "node": ">=22.19.0"
   },
   "scripts": {
     "dev": "vite",
@@ -20,6 +20,7 @@
     "test": "npm run test:unit && npm run test:integration",
     "test:unit": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:restore": "node scripts/restore-check.mjs",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "op": "node scripts/op.mjs",
@@ -30,7 +31,7 @@
     "db:migrate:prod": "node scripts/prod-config.mjs && wrangler d1 migrations apply DB --remote -c .wrangler.prod.jsonc",
     "release": "release-kit release",
     "release:check": "release-kit check && npm run lint && npm run typecheck && npm test && npm run build",
-    "prepare": "git config core.hooksPath .githooks || true"
+    "prepare": "node scripts/git-hooks.mjs core.hooksPath .githooks"
   },
   "cloudflare": {
     "bindings": {
@@ -59,7 +60,7 @@
         "description": "Leave empty. To get error reports from the Worker and the browser, set a Sentry DSN of your own; nothing is sent without one."
       },
       "EMAIL_TRANSPORT": {
-        "description": "Leave empty to send email through Cloudflare Email Service when the EMAIL binding exists. Set it to resend to send through your own Resend account (RESEND_API_KEY) instead."
+        "description": "Leave empty: email goes through your own Resend account when RESEND_API_KEY is set, and through Cloudflare Email Service otherwise. Set it to cloudflare or resend to choose one."
       },
       "DEFAULT_EMAIL_FROM": {
         "description": "Optional. The From address for email when the email_from setting is empty, for example OpenPing <alerts@your-domain.com>. It must be on a domain onboarded for sending."

@@ -296,6 +296,18 @@ interface IncidentPlan {
 }
 
 /**
+ * True when a monitor's open incident is left over from an outage that ended:
+ * its state doesn't point at the incident, and it passed a check since the
+ * incident was last seen. A backup restored before imports closed open
+ * incidents leaves these behind. An incident another writer just opened is
+ * newer than the last passing check, so it is never taken for one.
+ */
+function isLeftoverIncident(active: IncidentRecord, cur: StateRow | null): boolean {
+  if (!cur || cur.active_incident_id || cur.last_success_at == null) return false;
+  return cur.last_success_at > (active.lastObservedAt ?? active.startedAt);
+}
+
+/**
  * Open/observe/resolve the active incident for a failed/recovered check, from
  * the batched reads. Returns the incident pointer and flapping flag to store on
  * monitor_state with the statements that make them true, or null when the
@@ -314,12 +326,19 @@ function planIncidentTransition(
     /** Where that second check ran, when elsewhere (checks/region.ts). */
     confirmedFrom?: string;
   },
+  cur: StateRow | null,
   ctx: WriteContext,
   downEvent: NotifyEvent = "down",
 ): IncidentPlan | null {
   const inc = ctx.incidents.get(monitor.id);
   if (!inc) return null;
-  const active = inc.active;
+  // A leftover is closed quietly, as of the check that showed it was over, and
+  // this failure is a new outage with its own alert.
+  const leftover = !p.ok && inc.active && isLeftoverIncident(inc.active, cur) ? inc.active : null;
+  const closeLeftover = leftover
+    ? resolveIncidentByIdStatements(env, leftover.id, cur?.last_success_at ?? p.at)
+    : [];
+  const active = leftover ? null : inc.active;
   if (!p.ok) {
     if (active) {
       return {
@@ -355,7 +374,7 @@ function planIncidentTransition(
     return {
       activeIncidentId: opened.record.id,
       isFlapping: flapping,
-      statements: [...opened.statements, ...(settled ? [markNotifiedStatement(env, opened.record.id)] : [])],
+      statements: [...closeLeftover, ...opened.statements, ...(settled ? [markNotifiedStatement(env, opened.record.id)] : [])],
       deliveries,
       notifies: deliveries.length ? opened.record.id : undefined,
     };
@@ -507,6 +526,7 @@ export async function planCheckResult(
           confirmed: outcome.confirmation === "confirmed",
           ...(outcome.confirmedFrom ? { confirmedFrom: outcome.confirmedFrom } : {}),
         },
+        cur,
         ctx,
       );
 
@@ -803,6 +823,7 @@ export async function planHeartbeatMissed(
     env,
     monitor,
     { ok: false, at: now, error: "heartbeat_missed" },
+    cur,
     ctx,
     "heartbeat_missed",
   );
@@ -899,7 +920,7 @@ export async function planHeartbeat(
         statements: [],
         deliveries: [],
       }
-    : planIncidentTransition(env, monitor, { ok, at: now, error }, ctx);
+    : planIncidentTransition(env, monitor, { ok, at: now, error }, cur, ctx);
 
   const stateStmt = (withIncident: boolean) =>
     env.DB.prepare(

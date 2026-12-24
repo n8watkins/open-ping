@@ -64,8 +64,8 @@ Good to know:
 
 ## 1. Prerequisites
 
-- **Node 20 or newer** - check with `node --version`. (Enforced by
-  `package.json`'s `engines` field.)
+- **Node 22.19 or newer** - check with `node --version`. Wrangler, which runs and deploys
+  OpenPing, refuses to start on anything older. If in doubt, install the current LTS release.
 - **git** - to clone the repo.
 - **A Cloudflare account** - the **free plan is enough** for a small install.
   See [`FREE_TIER.md`](./FREE_TIER.md) for how usage maps to the free tier.
@@ -125,7 +125,7 @@ GitHub OAuth and email magic links are optional extra ways in, useful as a backu
 
 ### Passkeys
 
-The setup wizard's Administrator step creates your first passkey (fingerprint, face, screen lock, a password manager or a security key); add more, or remove them, later in **Settings > Passkeys**.
+The setup wizard's Administrator step creates your first passkey (fingerprint, face, screen lock, a password manager or a security key); add more, or remove them, later in **Settings > Sign-in & security**.
 
 - **A passkey is bound to one hostname**: the hostname of `APP_URL` (or the address saved in the wizard).
   A passkey made on `https://status.example.com` does not work on your `*.workers.dev` address, and the sign-in page there points to the right one.
@@ -137,7 +137,7 @@ The setup wizard's Administrator step creates your first passkey (fingerprint, f
 ### Admin identity: `ADMIN_GITHUB_LOGIN` vs `ADMIN_EMAIL`
 
 OpenPing gates the single admin with an allowlist.
-Before setup can finish you need **at least one** way in: a passkey created in the wizard, or an identity set as a Worker secret here or on the wizard's Administrator step:
+Before setup can finish you need a way in that works: a passkey created in the wizard, or having signed in once with an identity set as a Worker secret here or on the wizard's Administrator step:
 
 - **`ADMIN_GITHUB_LOGIN`** - your GitHub **login (username)**, e.g. `octocat`
   (not your display name or email). Pairs with the GitHub OAuth app above.
@@ -184,7 +184,7 @@ You'll be prompted to paste the value. Here's every secret OpenPing recognizes:
 | Secret | Required? | What it is / how to obtain it |
 | --- | --- | --- |
 | `MASTER_KEY` | **Yes** | Base64 32-byte AES-GCM key for encryption-at-rest. Generate with `openssl rand -base64 32` (step 4). |
-| `MASTER_KEY_PREVIOUS` | Only while rotating | The old `MASTER_KEY` during a [key rotation](./SECURITY.md#rotating-master_key); read-only, and deleted once Settings > Encryption keys says it is no longer needed. |
+| `MASTER_KEY_PREVIOUS` | Only while rotating | The old `MASTER_KEY` during a [key rotation](./SECURITY.md#rotating-master_key); read-only, and deleted once Settings > Sign-in & security says it is no longer needed. |
 | `SETUP_TOKEN` | **Yes** | One-time credential that protects the first-run wizard before you can sign in. Generate with `openssl rand -base64 32`. |
 | `APP_URL` | Recommended override | Public origin of this install, e.g. `https://status.example.com`; used for OAuth callbacks, magic links, and Web Push; must use `https://` with no path, query, fragment, credentials, or trailing slash; can instead be saved in the setup wizard. |
 | `ADMIN_GITHUB_LOGIN` | Optional | Your GitHub login/username, which can instead be saved in the setup wizard. Needed only for GitHub sign-in. |
@@ -193,7 +193,7 @@ You'll be prompted to paste the value. Here's every secret OpenPing recognizes:
 | `GITHUB_CLIENT_SECRET` | For GitHub sign-in | Client secret from the OAuth app (step 3). |
 | `RESEND_API_KEY` | Optional | Optional: set your own `RESEND_API_KEY` to send through [Resend](https://resend.com) instead of Cloudflare Email. Without it, email goes through Cloudflare Email Service (see "Email" below). |
 | `API_TOKEN` | Optional | Admin token for the CLI / automation. When set, `Authorization: Bearer <API_TOKEN>` is treated as full admin. Generate with `openssl rand -base64 32`. See [`CLI.md`](./CLI.md). |
-| `VAPID_PUBLIC_KEY` | Optional | Web Push public key. You can instead generate VAPID keys in-app under **Integrations**. |
+| `VAPID_PUBLIC_KEY` | Optional | Web Push public key. You can instead generate VAPID keys in-app under **Alerts**. |
 | `VAPID_PRIVATE_KEY` | Optional | Web Push private key. |
 | `VAPID_SUBJECT` | Optional | Web Push subject - a `mailto:` address or URL. |
 
@@ -234,9 +234,8 @@ Set the sender under **Settings** (`email_from`, for example `OpenPing <alerts@y
 The address must be on the onboarded domain.
 `EMAIL_DAILY_CAP` (default 150) limits sends per UTC day; extra ones wait for the next day.
 
-Or bring your own Resend key (its free tier works): set `RESEND_API_KEY` and the `EMAIL_TRANSPORT` variable to `resend`.
-Optional: set your own `RESEND_API_KEY` to send through Resend instead of Cloudflare Email.
-Without `EMAIL_TRANSPORT`, Cloudflare is used whenever the `EMAIL` binding exists, and Resend only when the binding is removed.
+Or bring your own Resend key (its free tier works): set `RESEND_API_KEY`, and email goes through Resend instead of Cloudflare Email.
+To keep the key but send through Cloudflare, set the `EMAIL_TRANSPORT` variable to `cloudflare`.
 
 A `MAILROOM` service binding (a shared sending Worker, as the canonical install uses) wins over both: every email goes through its `send()` and its own caps apply as well as `EMAIL_DAILY_CAP`.
 You do not need it.
@@ -283,7 +282,7 @@ To pin your database id, or keep your own var values, without editing `wrangler.
 }
 ```
 
-`vars` is optional and may override only vars that `wrangler.jsonc` already defines (`WORKERS_PLAN`, `WAITLIST_ENABLED`, `HOME_PAGE`), so a typo fails loudly.
+`vars` is optional and may override only vars that `wrangler.jsonc` already defines under `vars` (such as `WORKERS_PLAN`, `CONFIRM_REGIONS`, `EMAIL_TRANSPORT` or `DEFAULT_EMAIL_FROM`), so a typo fails loudly.
 `workers_dev` and `preview_urls` are optional booleans too; set both to `false` to turn off the `*.workers.dev` address and version preview URLs once your own domain serves the install (see [`CUSTOM_DOMAIN.md`](./CUSTOM_DOMAIN.md)).
 Then use the `:prod` scripts in place of the plain ones:
 
@@ -327,7 +326,9 @@ The `HOME_PAGE` var in `wrangler.jsonc` sets this:
 
 Leave it at `"status"`.
 Only the canonical install, openping.n8builds.dev, sets `"landing"`, in its `deploy.local.json`.
-The `ratelimits` entry named `EVENT_LIMITER` in `wrangler.jsonc` caps that page's click counter and does nothing on a `"status"` install; its `namespace_id` only has to be an integer no other Worker in your account uses for a rate limiter.
+The `ratelimits` entry named `EVENT_LIMITER` in `wrangler.jsonc` caps that page's click counter and does nothing on a `"status"` install.
+The one named `PUBLIC_LIMITER` caps "Is it down?" and sign-in attempts on every install; keep it, and its limit of 3000, as it is.
+Each `namespace_id` only has to be an integer no other Worker in your account uses for a rate limiter; Workers with the same one share their counts.
 
 Leave `HOSTED_SIGNUP_URL` empty too.
 On the canonical install it switches the marketing page from the OpenPing Hosted waitlist to the free trial, linking to the Hosted sign-up page; it must be an `https` address, and anything else leaves the waitlist in place.
@@ -350,7 +351,7 @@ status page and stable OAuth/push URLs. Full instructions are in
 3. If you use GitHub sign-in, update the GitHub OAuth app's **Homepage URL** and **Authorization callback
    URL** to the new domain (`https://status.example.com/auth/github/callback`).
    The client id/secret don't change - only the URLs.
-4. Passkeys are bound to the old hostname: sign in on the new domain with GitHub or email and add a passkey in **Settings > Passkeys**, or recover with a new `SETUP_TOKEN` at `/recover` (see [Passkeys](#passkeys)).
+4. Passkeys are bound to the old hostname: sign in on the new domain with GitHub or email and add a passkey in **Settings > Sign-in & security**, or recover with a new `SETUP_TOKEN` at `/recover` (see [Passkeys](#passkeys)).
 
 ---
 
@@ -364,20 +365,21 @@ The wizard saves:
 
 - confirming your public app URL,
 - choosing a **timezone** (required - schedules and reports use it),
-- and creating your **passkey** on the Administrator step (or recording a GitHub username or email address).
+- and creating your **passkey** on the Administrator step.
+  You can add a GitHub username or email address too, but without a passkey the wizard finishes only once you have signed in with one of them, because finishing locks it.
 
 The wizard configures only the prerequisites needed to secure and identify the installation.
-After setup, sign in to create monitors from **Monitoring** and configure delivery channels under **Integrations & API**.
+After setup, sign in to create monitors under **Monitors** and configure delivery channels under **Alerts**.
 
 When you finish, **setup locks** and that setup token stops working, including for passkey recovery, which needs a new one.
 Further changes require signing in as the admin.
 Sign in with your **passkey** (or **GitHub** or an **email magic link**, if you set them up), then:
 
-- **Configure notification channels** under **Integrations** (email via Resend,
+- **Configure notification channels** under **Alerts** (email via Resend,
   Web Push, Slack, Microsoft Teams, Discord, Telegram, signed webhooks) and send
   a test event from each; [Alert channels](./ALERT_CHANNELS.md) has the setup steps.
-- **Add your monitors** - OpenPing supports five check types (HTTP/API,
-  heartbeat/cron, DNS record, TCP port, and domain-expiry), each with an
+- **Add your monitors** - OpenPing supports six check types (HTTP/API,
+  heartbeat/cron, DNS record, TCP port, domain expiry and SSL certificate), each with an
   operating schedule if you want schedule-aware monitoring. See
   [`MONITOR_TYPES.md`](./MONITOR_TYPES.md) for every type, its config, and its
   limits.
@@ -397,15 +399,15 @@ A quick checklist to confirm a healthy install:
   and `db: true`:
   ```bash
   curl https://status.example.com/api/health
-  # {"ok":true,"name":"OpenPing","version":"0.1.0","time":"…","db":true}
+  # {"ok":true,"name":"OpenPing","version":"…","time":"…","db":true}
   ```
-  (`db: true` confirms the D1 binding is wired up.)
-- **Cron is firing** - after ~12 minutes, the **Diagnostics** view in the app
+  (`db: true` means the database answers and has its tables. Otherwise both are `false` and the status is `503`.)
+- **Cron is firing** - after ~12 minutes, **Settings > System** in the app
   (and the `scheduler_runs` table) should show recent scheduled runs. You can
   also see the Cron Trigger in the Cloudflare dashboard under **Workers → your
   worker → Triggers → Cron Triggers**.
 - **A test notification** - add a monitor and a channel, then use the channel's
-  **test** action under **Integrations**; watch it arrive (and watch live logs
+  **test** action under **Alerts**; watch it arrive (and watch live logs
   with `npx wrangler tail` if it doesn't).
 
 That's it - your install is live. 🎉
@@ -457,6 +459,11 @@ npm run dev                      # http://localhost:5173
   At minimum set a valid `MASTER_KEY` and `SETUP_TOKEN`.
   You may preconfigure an admin identity and `APP_URL=http://localhost:5173`, or enter them in the local setup wizard.
   See [`.dev.vars.example`](../.dev.vars.example).
+- **Scheduled checks don't run by themselves locally.** A new monitor is checked when you save it; to run the 12-minute job, trigger it while `npm run dev` is running:
+  ```bash
+  curl "http://localhost:5173/cdn-cgi/handler/scheduled?cron=*/12+*+*+*+*"
+  ```
+- To try monitors and alerts, use public addresses: `localhost` and private addresses can't be monitored, locally or deployed.
 - For GitHub OAuth locally, set the OAuth app's callback to
   `http://localhost:5173/auth/github/callback`.
 - `npm run test` runs both the fast Node unit suite and the workerd/D1 route integration suite.
@@ -468,6 +475,7 @@ npm run dev                      # http://localhost:5173
 
 - [CLI](./CLI.md) - manage your instance from a terminal/automation
 - [Upgrading](./UPGRADE.md) - pull, migrate, redeploy
+- [Uninstalling](./UNINSTALL.md) - remove the Worker, the database and what you set up around them
 - [Backup & restore](./BACKUP.md) - JSON export/import and full D1 dumps
 - [Custom domain](./CUSTOM_DOMAIN.md) - put OpenPing on your own hostname
 - [Free-tier budget](./FREE_TIER.md) - how usage maps to Cloudflare's free plan
