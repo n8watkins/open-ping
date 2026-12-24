@@ -44,7 +44,7 @@ export function LandingEventsCard() {
     <section id="landing-counts" className="scroll-mt-6">
       <Card className="p-5">
         <CardHeader>
-          <CardTitle>Landing page counts</CardTitle>
+          <CardTitle as="h2">Landing page counts</CardTitle>
         </CardHeader>
         <p className="-mt-1 mb-4 text-sm text-ink-muted">
           Daily totals only: no cookies, and nothing about who clicked. Each event counts once per page view,

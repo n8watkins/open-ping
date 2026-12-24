@@ -1,3 +1,4 @@
+import { currentOccurrenceStart } from "../../shared/maintenance-schedule";
 import { Hono } from "hono";
 import type { AppEnv, Env } from "../types";
 import { requireAuth } from "../middleware/auth";
@@ -21,7 +22,8 @@ import {
   type SummaryCountRow,
 } from "../history/overview-analytics";
 import { loadRangeHistory } from "../history/range";
-import { CRON_CADENCE, effectiveIntervals, type Cadence } from "../lib/cadence";
+import { CRON_CADENCE, shownIntervals, type Cadence } from "../lib/cadence";
+import { isMonitoringDelayed } from "../lib/lease";
 import { cadenceFor } from "../lib/monitor-intervals";
 import { iconAtFor, listIconRows, refreshStaleIcons } from "../lib/favicon";
 import { requestWaitUntil } from "./monitors";
@@ -104,7 +106,7 @@ export function monitorTarget(monitor: MonitorRecord): string | null {
 overview.get("/", async (c) => {
   const now = Date.now();
   const [body, maintenance] = await Promise.all([
-    buildOverview(c.env, now, cadenceFor(hostedPlan(c)), requestWaitUntil(c)),
+    buildOverview(c.env, now, cadenceFor(hostedPlan(c), c.env), requestWaitUntil(c)),
     maintenanceOutlook(c.env, now),
   ]);
   return c.json({ ...body, maintenance });
@@ -143,24 +145,6 @@ overview.get("/history", async (c) => {
   return c.json(body);
 });
 
-const WEEK_MS = 7 * DAY;
-
-/**
- * Start of the weekly occurrence that is running at `now` (UTC, like the rest
- * of the maintenance engine): the latest rule match at or before `now`. PURE.
- */
-export function currentOccurrenceStart(
-  r: NonNullable<MaintenanceWindow["recurrence"]>,
-  now: number,
-): number {
-  const [h, m] = r.start.split(":").map(Number);
-  const d = new Date(now);
-  const weekStart =
-    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - d.getUTCDay() * DAY;
-  let start = weekStart + r.weekday * DAY + (h ?? 0) * 60 * 60_000 + (m ?? 0) * 60_000;
-  if (start > now) start -= WEEK_MS;
-  return start;
-}
 
 /** How far ahead the Overview looks for scheduled maintenance. */
 const MAINTENANCE_HORIZON_MS = 14 * DAY;
@@ -203,7 +187,7 @@ export async function maintenanceOutlook(
       if (w.recurrence == null) {
         active.push(entry(w, w.startsAt, w.endsAt));
       } else {
-        const startsAt = currentOccurrenceStart(w.recurrence, now);
+        const startsAt = currentOccurrenceStart(w.recurrence, now) ?? now;
         active.push(entry(w, startsAt, startsAt + w.recurrence.durationMinutes * 60_000));
       }
       continue;
@@ -248,6 +232,7 @@ export async function buildOverview(
     incidentAggregate,
     lastRun,
     iconRows,
+    monitoringDelayed,
   ] = await Promise.all([
     listMonitors(env),
     listCategories(env),
@@ -317,6 +302,7 @@ export async function buildOverview(
        FROM scheduler_runs ORDER BY started_at DESC LIMIT 1`,
     ).first(),
     listIconRows(env),
+    isMonitoringDelayed(env, now),
   ]);
   refreshStaleIcons(env, monitors, iconRows, waitUntil, now);
 
@@ -360,7 +346,7 @@ export async function buildOverview(
     unknown: 0,
   };
 
-  const intervals = effectiveIntervals(monitors, cadence);
+  const intervals = shownIntervals(monitors, cadence);
   const summaries = monitors.map((m) => {
     const st = states.get(m.id);
     const state: MonitorState = m.paused ? "paused" : (st?.state ?? "unknown");
@@ -427,5 +413,7 @@ export async function buildOverview(
     analytics,
     channels,
     lastRun,
+    /** Scheduled checks have stopped: every state above may be out of date. */
+    monitoringDelayed,
   };
 }

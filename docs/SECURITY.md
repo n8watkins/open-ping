@@ -156,7 +156,7 @@ Neither ever returns a stored value, encrypted or not.
 - `POST /api/admin/rekey` with `{"cursor": null}` runs one batch of the re-encryption pass and returns `stats`, the `unreadable` values it found and the next `cursor`.
   Send the returned `cursor` back until `done` is `true`.
   A batch reads at most 25 rows by default (`limit` up to 35) and makes one D1 query per storage class it reaches plus one batched update per changed row.
-  That keeps each call well under the Workers Free limit of 50 D1 queries, and the cryptography for 35 rows is a small fraction of the 10 ms CPU limit.
+  That keeps each call well under the Workers Free limit of 1,000 D1 queries, and the cryptography for 35 rows is a small fraction of the 10 ms CPU limit.
 
 The pass is idempotent and safe to run beside normal traffic.
 It rewrites a value only when it is not already a `v2` value under the current key, and every write is a compare-and-swap on the exact stored value, so a concurrent save from the app wins.

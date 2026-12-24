@@ -104,7 +104,7 @@ function WeeklySummaryCard({
     <section id="weekly-summary" className="scroll-mt-6">
       <Card className="p-5">
         <CardHeader>
-          <CardTitle>Weekly summary</CardTitle>
+          <CardTitle as="h2">Weekly summary</CardTitle>
           <span className="flex items-center gap-2">
             {saving && <Loader2 className="size-4 animate-spin text-ink-faint" />}
             <SavedNote show={saved && !saving} />
@@ -189,7 +189,7 @@ function WaitlistCard({ waitlist }: { waitlist: WaitlistResponse }) {
     <section id="waitlist" className="scroll-mt-6">
       <Card className="p-5">
         <CardHeader>
-          <CardTitle>Hosted waitlist</CardTitle>
+          <CardTitle as="h2">Hosted waitlist</CardTitle>
           <a
             href="/api/waitlist/export.csv"
             title="Confirmed people. Add ?status=all to the address for the unconfirmed ones too."

@@ -137,9 +137,11 @@
   --color-ink: #16233a;
   --color-ink-muted: #475569;
   /* Darkened from #7a8aa0 (≈3.1:1) so faint text clears AA on the light
-     surfaces: surface-2 #eef2f7 ≈4.54:1, canvas #f6f8fb ≈4.80:1, white 5.11:1. */
-  --color-ink-faint: #5f6f87;
+     surfaces and on the tinted status cards over them. */
+  --color-ink-faint: #56657c;
 
+  --color-accent: #4059d6;
+  --color-accent-hover: #3249bd;
   --color-accent-soft: #e3e9ff;
 
   /* The dark status tokens are tuned for dark surfaces and are unreadable on

@@ -188,7 +188,7 @@ export function InstallCard() {
   return (
     <Card className="p-5">
       <CardHeader>
-        <CardTitle>{state === "app" ? "The OpenPing app" : "Install the app"}</CardTitle>
+        <CardTitle as="h2">{state === "app" ? "The OpenPing app" : "Install the app"}</CardTitle>
       </CardHeader>
       <p className="-mt-1 mb-4 text-sm text-ink-muted">
         {state === "app"

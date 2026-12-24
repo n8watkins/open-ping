@@ -143,7 +143,7 @@ export function EncryptionCard({ csrf }: { csrf: string | undefined }) {
   return (
     <Card className="p-5">
       <CardHeader>
-        <CardTitle>Encryption keys</CardTitle>
+        <CardTitle as="h2">Encryption keys</CardTitle>
         {data && <KeyStateChip status={data} />}
       </CardHeader>
 
@@ -225,7 +225,7 @@ export function EncryptionCard({ csrf }: { csrf: string | undefined }) {
               </div>
 
               <div>
-                <h4 className="mb-2 text-xs font-medium text-ink-muted">Protected values</h4>
+                <h3 className="mb-2 text-xs font-medium text-ink-muted">Protected values</h3>
                 <ul className="divide-y divide-line rounded-lg border border-line">
                   {data.classes.map((c) => (
                     <li
@@ -241,9 +241,9 @@ export function EncryptionCard({ csrf }: { csrf: string | undefined }) {
 
               {data.unreadable.length > 0 && (
                 <div>
-                  <h4 className="mb-2 text-xs font-medium text-ink-muted">
+                  <h3 className="mb-2 text-xs font-medium text-ink-muted">
                     Unreadable values (left unchanged; re-create or delete them)
-                  </h4>
+                  </h3>
                   <ul className="max-h-72 divide-y divide-line overflow-y-auto rounded-lg border border-down/40 text-sm">
                     {data.unreadable.map((u) => (
                       <li key={`${u.class}/${u.id}/${u.field}`} className="px-3 py-2">

@@ -371,7 +371,8 @@ export function MonitorRow({
   return (
     <div
       className={cn(
-        "animate-enter px-4 py-3 transition-colors duration-(--duration-fast) hover:bg-surface-2/55",
+        // Over the rows after it while one of its popovers is open, or they cover the popover.
+        "relative animate-enter px-4 py-3 has-[details[open]]:z-10 transition-colors duration-(--duration-fast) hover:bg-surface-2/55",
         selected && "bg-accent-soft/40 hover:bg-accent-soft/60",
       )}
     >

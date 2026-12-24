@@ -339,7 +339,7 @@ export async function updateMonitor(
 
   // Full replace of mutable fields; id, heartbeat_token, created_at and
   // sort_order are preserved (type is immutable, enforced at the route layer).
-  await env.DB.prepare(
+  const update = env.DB.prepare(
     `UPDATE monitors SET
        name = ?, enabled = ?, interval_seconds = ?, grace_seconds = ?, confirm_failures = ?,
        config = ?, schedule = ?, assertions = ?, notify = ?, public = ?,
@@ -360,8 +360,9 @@ export async function updateMonitor(
       input.categoryId ?? null,
       now,
       id,
-    )
-    .run();
+    );
+  const comesBackOn = input.type === "heartbeat" && !existing.enabled && input.enabled;
+  await env.DB.batch([update, ...(comesBackOn ? [restartHeartbeatStatement(env, id, now)] : [])]);
 
   return getMonitor(env, id);
 }
@@ -373,12 +374,23 @@ export async function setPaused(
 ): Promise<MonitorRecord | null> {
   const existing = await getMonitor(env, id);
   if (!existing) return null;
-  await env.DB.prepare(
-    "UPDATE monitors SET paused = ?, updated_at = ? WHERE id = ?",
-  )
-    .bind(paused ? 1 : 0, Date.now(), id)
-    .run();
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE monitors SET paused = ?, updated_at = ? WHERE id = ?").bind(paused ? 1 : 0, now, id),
+    ...(existing.paused && !paused && existing.type === "heartbeat" ? [restartHeartbeatStatement(env, id, now)] : []),
+  ]);
   return getMonitor(env, id);
+}
+
+/**
+ * Give a heartbeat monitor that comes back on (resumed, or enabled again) a
+ * whole interval from now to ping: no beat was expected while it was off, so
+ * its last one says nothing about whether the job runs.
+ */
+function restartHeartbeatStatement(env: Env, id: string, now: number): D1PreparedStatement {
+  return env.DB.prepare(
+    "UPDATE monitor_state SET last_beat_at = ?, updated_at = ? WHERE monitor_id = ? AND last_beat_at IS NOT NULL",
+  ).bind(now, now, id);
 }
 
 export async function deleteMonitor(env: Env, id: string): Promise<void> {

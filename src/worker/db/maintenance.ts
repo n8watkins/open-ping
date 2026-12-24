@@ -16,8 +16,8 @@ import {
  * Recurrence: only a simple weekly rule is supported in v1. A null recurrence is
  * a one-time window bounded by `startsAt`/`endsAt`.
  *
- * TIME ZONE: all recurrence math is performed in UTC. A weekly rule's `weekday`
- * (0=Sun..6=Sat) and `start` ("HH:MM") are interpreted as UTC wall-clock values.
+ * TIME ZONE: a weekly rule's `weekday` (0=Sun..6=Sat) and `start` ("HH:MM") are
+ * wall-clock values in its `timezone`, or UTC when it has none.
  */
 
 // The activity rules live in shared/ so the dashboard computes the same

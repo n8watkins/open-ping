@@ -63,7 +63,7 @@ function SessionsCard({ csrf }: { csrf: string | undefined }) {
     <section id="sessions" className="scroll-mt-6">
       <Card className="p-5">
         <CardHeader>
-          <CardTitle>Sessions</CardTitle>
+          <CardTitle as="h2">Sessions</CardTitle>
         </CardHeader>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm text-ink-muted">
@@ -259,7 +259,7 @@ function SupportActivityCard() {
     <section id="support" className="scroll-mt-6">
       <Card className="p-5">
         <CardHeader>
-          <CardTitle>Support access</CardTitle>
+          <CardTitle as="h2">Support access</CardTitle>
         </CardHeader>
         <p className="text-sm text-ink-muted">
           When OpenPing Hosted support signs in to help, it is listed here with everything it changed. Support sign-ins last an hour, and can't change

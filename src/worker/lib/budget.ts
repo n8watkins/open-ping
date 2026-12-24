@@ -2,18 +2,19 @@
  * What one cron run may spend, by Cloudflare Workers plan (docs/FREE_TIER.md).
  *
  * Cloudflare caps every Worker invocation, the scheduled one included:
- *   - Free: 50 subrequests (outbound fetches) and 50 D1 queries per
+ *   - Free: 50 subrequests (outbound fetches) and 1,000 D1 queries per
  *     invocation (a `db.batch()` counts as one query);
- *   - Paid: 10,000 subrequests and 1,000 D1 queries.
+ *   - Paid: 10,000 of each by default.
  * A run that goes past a cap fails with "Too many API requests by single Worker
  * invocation", so the scheduler budgets each run: D1 queries are counted as
  * they happen (countingD1), outbound fetches are reserved at each check's worst
  * case and charged what it really made (redirect hops included) and one per
  * notification, and work that doesn't fit waits for the next tick.
  *
- * Sources (checked 2026-10-27): developers.cloudflare.com/workers/platform/limits/
+ * Sources (checked 2026-12-24): developers.cloudflare.com/workers/platform/limits/
  * and developers.cloudflare.com/d1/platform/limits/.
  */
+import { MAX_REDIRECTS } from "../checks/http";
 import type { Env } from "../types";
 import { isHostedMode } from "../../shared/hosted-contract";
 
@@ -36,7 +37,7 @@ export interface PlanBudget {
  * domain check expects).
  */
 export const PLAN_BUDGETS: Record<WorkersPlan, PlanBudget> = {
-  free: { plan: "free", d1Queries: 46, subrequests: 45, maxChecks: 200 },
+  free: { plan: "free", d1Queries: 300, subrequests: 45, maxChecks: 200 },
   paid: { plan: "paid", d1Queries: 950, subrequests: 9_000, maxChecks: 200 },
   // OpenPing Hosted: the platform calls each run with custom limits of 1,000
   // subrequests (platform/src/dispatch.ts, DISPATCH_LIMITS.platform). D1
@@ -159,13 +160,13 @@ export const TAIL_RESERVE = { d1: 3 + Math.max(WEEKLY_SUMMARY_D1, MONTHLY_REPORT
 
 /**
  * D1 queries a typical notification delivery spends, for sizing how many a
- * run claims: a channel's mark and result plus its read, or a Web Push
- * device's subscription, mark and result. Each delivery is then charged its
+ * run claims: holding the alert, then a channel's mark and result plus its
+ * read, or a Web Push device's subscription, mark and result. Each delivery is then charged its
  * own worst case before it goes (notifications/dispatcher.ts deliveryD1Cost:
  * the once-per-pass channel, VAPID and email_from reads, and a possible
  * failure mark), and what doesn't fit waits for the next run.
  */
-export const NOTIFICATION_D1_COST = 3;
+export const NOTIFICATION_D1_COST = 4;
 
 /**
  * Deliveries a run always keeps room for, so a run that fills up with checks
@@ -314,4 +315,19 @@ export class RunBudget {
   canSpendD1(keep = 1): boolean {
     return this.usage.d1 + 1 + keep <= this.limits.d1Queries;
   }
+}
+
+/**
+ * About how many monitors one run checks when they pass, one fetch each: the
+ * fetches (or the queries kept for their writes) left beside what every run
+ * keeps for its end and for alerts, less the room the last check must find for
+ * the redirects it might follow. For telling people how often each monitor
+ * is really checked; the run itself goes by RunBudget.
+ */
+export function checksPerRun(limits: PlanBudget): number {
+  const byFetches = limits.subrequests - NOTIFICATION_RESERVE - MAX_REDIRECTS;
+  const byQueries = Math.floor(
+    (limits.d1Queries - TAIL_RESERVE.d1 - NOTIFICATION_RESERVE * NOTIFICATION_D1_COST) / CHECK_COST.d1,
+  );
+  return Math.max(1, Math.min(limits.maxChecks, byFetches, byQueries));
 }

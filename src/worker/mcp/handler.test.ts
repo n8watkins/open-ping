@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // so each test sets the exact records it needs; everything else runs for real
 // against a fake D1 that returns no rows (and a configurable rate-limit count).
 vi.mock("../db/monitors", () => ({
+  listIntervalCandidates: vi.fn(async () => []),
   listMonitors: vi.fn(async () => []),
   getMonitor: vi.fn(async () => null),
   createMonitor: vi.fn(),

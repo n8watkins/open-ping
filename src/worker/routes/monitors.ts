@@ -356,7 +356,7 @@ monitors.use("*", requireAuth);
 // response time and the latest incident, for the Monitors list (two more reads).
 monitors.get("/", async (c) => {
   const list = await listMonitors(c.env);
-  const body = { monitors: withIntervals(list.map(redactMonitor), cadenceFor(hostedPlan(c))) };
+  const body = { monitors: withIntervals(list.map(redactMonitor), cadenceFor(hostedPlan(c), c.env)) };
   if (c.req.query("include") !== "stats") return c.json(body);
   const stats = await computeListStats(c.env, list.map((m) => m.id));
   return c.json({ ...body, stats });

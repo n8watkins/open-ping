@@ -1,3 +1,4 @@
+import { createChannel } from "../../src/worker/db/channels";
 import { env, exports } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -16,6 +17,8 @@ import type { Env } from "../../src/worker/types";
 
 const API_ORIGIN = "https://openping.test";
 const MONITORS = 30;
+// Few enough queries for the retries and the alerts to use them up.
+const FEW_QUERIES = { ...PLAN_BUDGETS.free, d1Queries: 49 };
 const controller: ScheduledController = { cron: "*/12 * * * *", scheduledTime: Date.now(), noRetry() {} };
 
 function apiRequest(path: string, init: RequestInit = {}): Promise<Response> {
@@ -69,7 +72,7 @@ describe("the weekly summary and the run's D1 budget", () => {
     expect(usage.d1).toBeLessThanOrEqual(WEEKLY_SUMMARY_D1);
   });
 
-  it("is skipped, not sent past the limit, when a failing batch's retries spent its room, and goes out next run", async () => {
+  it("is skipped, not sent past the limit, when a failing batch's retries and waiting alerts spent its room, and goes out next run", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await makeWeeklyDue();
     // Recovering, so every check writes a sample row (a passing check that
@@ -81,18 +84,36 @@ describe("the weekly summary and the run's D1 budget", () => {
       `CREATE TRIGGER broken_samples BEFORE INSERT ON samples
          BEGIN SELECT RAISE(ABORT, 'broken for this test'); END`,
     ).run();
+    // Alerts waiting to go out spend what the run keeps back for them.
+    const ops = await createChannel(env, {
+      type: "discord",
+      name: "ops",
+      config: { url: "https://discord.com/api/webhooks/1/token" },
+    });
+    await env.DB.batch(
+      Array.from({ length: 6 }, (_, i) => {
+        const due = Date.now() - (i + 1) * 3_600_000; // apart, so they aren't grouped
+        const payload = { event: "recovered", monitorId: `m${i}`, monitorName: "Site", state: "up", title: "t", body: "b", detectedAt: due };
+        return env.DB
+          .prepare(
+            `INSERT INTO notification_outbox (id, event_key, event_type, channel_type, channel_id, payload, status, attempts, next_attempt_at, created_at, updated_at)
+             VALUES (?1, ?1, 'recovered', 'channel', ?2, ?3, 'pending', 0, ?4, ?4, ?4)`,
+          )
+          .bind(`waiting${i}`, ops.id, JSON.stringify(payload), due);
+      }),
+    );
     const usage = { d1: 0 };
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response('{"id":"e"}'));
-    await runScheduled(controller, { ...mailEnv, DB: countingD1(env.DB, usage) }, { budget: PLAN_BUDGETS.free });
-    expect(usage.d1).toBeLessThanOrEqual(PLAN_BUDGETS.free.d1Queries);
+    await runScheduled(controller, { ...mailEnv, DB: countingD1(env.DB, usage) }, { budget: FEW_QUERIES });
+    expect(usage.d1).toBeLessThanOrEqual(FEW_QUERIES.d1Queries);
     expect(await getSetting(env, "weekly_summary_last_sent")).toBeNull();
 
     // Repaired, and nothing left to check: the next run has room and sends it.
     await env.DB.prepare("DROP TRIGGER broken_samples").run();
     await env.DB.prepare("UPDATE monitor_state SET next_check_at = ?").bind(Date.now() + 3_600_000).run();
     const next = { d1: 0 };
-    await runScheduled(controller, { ...mailEnv, DB: countingD1(env.DB, next) }, { budget: PLAN_BUDGETS.free });
-    expect(next.d1).toBeLessThanOrEqual(PLAN_BUDGETS.free.d1Queries);
+    await runScheduled(controller, { ...mailEnv, DB: countingD1(env.DB, next) }, { budget: FEW_QUERIES });
+    expect(next.d1).toBeLessThanOrEqual(FEW_QUERIES.d1Queries);
     expect(await getSetting(env, "weekly_summary_last_sent")).not.toBeNull();
   });
 });

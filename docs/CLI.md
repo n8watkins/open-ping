@@ -161,7 +161,7 @@ API failures exit with code 1 and print the HTTP status and any validation messa
 | `op categories list` | Monitor categories. |
 | `op pages list` | Status pages and their URLs. |
 | `op pages update <id> ...` | Changes only the flags you pass. |
-| `op maintenance list [--status S]` | Maintenance windows, marked active, upcoming or ended. |
+| `op maintenance list [--status S]` | Maintenance windows, marked active, upcoming or ended, and the time zone a weekly one repeats in. |
 | `op maintenance create ...` | Schedules maintenance; see below. |
 | `op maintenance end <id>` | Ends an active window now. |
 | `op maintenance delete <id> --yes` | Deletes a window, for example one that has not started yet. |

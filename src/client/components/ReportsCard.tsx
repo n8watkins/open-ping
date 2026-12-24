@@ -105,7 +105,7 @@ export function ReportsCard({
     <section id="reports" className="scroll-mt-6">
       <Card className="p-5">
         <CardHeader>
-          <CardTitle>Monthly uptime report</CardTitle>
+          <CardTitle as="h2">Monthly uptime report</CardTitle>
         </CardHeader>
         <p className="-mt-1 mb-4 text-sm text-ink-muted">
           Uptime, downtime, incidents and response time per monitor for a calendar month in the

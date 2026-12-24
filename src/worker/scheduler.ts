@@ -46,7 +46,7 @@ import type { CheckOutcome } from "./checks/types";
 import { rowToIncident, unnotifiedIncidentsStatement, type IncidentRow } from "./db/incidents";
 import { activeWindowsFromRows, listMaintenanceStatement, type MaintenanceRow } from "./db/maintenance";
 import { compactionStatements, resolveRetention, type RetentionConfig } from "./history/rollups";
-import { outboxTake, processOutbox } from "./notifications/dispatcher";
+import { CLAIM_LIMIT, outboxTake, processOutbox } from "./notifications/dispatcher";
 import { sendWeeklySummary, WEEKLY_GATE_SETTINGS } from "./notifications/weekly";
 import { MONTHLY_GATE_SETTINGS, sendMonthlyReport } from "./notifications/monthly";
 import {
@@ -76,20 +76,41 @@ import {
 } from "./lib/budget";
 import { DOWNTIME_STATES } from "../shared/states";
 import { runWritePlan, type GroupOutcome, type WriteGroup } from "./lib/batch";
-import { claimDueStatement, outboxEntriesFromRows, type OutboxRow } from "./db/outbox";
+import {
+  claimDueStatement,
+  outboxEntriesFromRows,
+  supersedeStaleStatement,
+  type OutboxRow,
+} from "./db/outbox";
 import { parseJSONSetting, settingsFromRows, settingsStatement, type SettingRow } from "./db/settings";
 import { newId } from "./lib/ids";
 import { checkerUserAgent } from "./lib/user-agent";
 
 const LEASE_NAME = "scheduler";
-const LEASE_TTL_MS = 5 * 60 * 1000; // shorter than the 12-min cadence
+// Longer than a run may take (the two limits below), so a slow run is never
+// joined by a second one, and shorter than the 12-minute cadence, so a run that
+// died never costs the next one.
+const LEASE_TTL_MS = 11 * 60 * 1000;
+// The platform calls every minute, so a run that died must free it sooner.
+const PLATFORM_LEASE_TTL_MS = 5 * 60 * 1000;
+// Cloudflare lets an invocation wait on six connections at a time; more would
+// queue there and eat into each check's own timeout.
 const CONCURRENCY = 6;
+/**
+ * No check starts later than this into a run. What the checks found is written
+ * once they end, and Cloudflare stops a cron run at 15 minutes, so many
+ * monitors timing out at once must never use up the whole run: the ones left
+ * are first in line next time.
+ */
+const CHECKS_START_BY_MS = 6 * 60 * 1000;
+/** No alert is sent later than this into a run; the rest wait for the next. */
+const DELIVER_BY_MS = 10 * 60 * 1000;
 // How many polled checks (http/dns/tcp/domain/cert) one tick runs is set by the
 // plan's per-invocation budget (lib/budget.ts): on the Free plan a run may make
-// only 50 D1 queries and 50 outbound fetches, so it checks a handful of
+// only 50 outbound fetches, so it checks about 37
 // monitors and defers the rest (oldest next_check_at first) to the next tick.
 // The plan's maxChecks also bounds a Paid run, so a backlog can't overrun the
-// 12-min cadence / 5-min lease.
+// 12-min cadence.
 // A monitor whose next check lands within a short window after the run is run
 // now rather than slipping to the following tick (which would otherwise
 // double its effective interval whenever a run takes a moment to reach it):
@@ -179,6 +200,7 @@ export async function runScheduled(
     cadence?: Cadence;
     budget?: PlanBudget;
     confirmDelayMs?: number;
+    checksStartByMs?: number;
     rdapSpacingMs?: number;
     regional?: RegionalOptions;
   } = {},
@@ -203,7 +225,7 @@ export async function runScheduled(
   // reads; nothing is written.
   const [, holderRes, , monitorsRes, statesRes, maintenanceRes, settingsRes, unnotifiedRes, recordedRes, compactedRes] =
     await env.DB.batch([
-      acquireLeaseStatement(env, lease.name, lease.holder, now, LEASE_TTL_MS),
+      acquireLeaseStatement(env, lease.name, lease.holder, now, cadence.kind === "platform" ? PLATFORM_LEASE_TTL_MS : LEASE_TTL_MS),
       leaseHolderStatement(env, lease.name),
       recordRunStartStatement(env, run, controller.cron ?? null, lease, slot),
       listMonitorsStatement(env),
@@ -322,7 +344,9 @@ export async function runScheduled(
         // - so the deadline below would be instantly overdue → a false miss the
         // moment monitoring resumes. Grant one warm-up cycle that re-bases the
         // deadline on `now`; genuine misses are detected from the next tick on.
-        if (!st || st.state === "scheduled_off" || st.state === "unknown") {
+        // The same holds when a maintenance window ends: the job may have been
+        // stopped for all of it.
+        if (!st || st.state === "scheduled_off" || st.state === "maintenance" || st.state === "unknown") {
           wakes.push(now + (m.intervalSeconds + (m.graceSeconds ?? 0)) * 1000);
           writes.push({
             group: planWarmHeartbeat(env, m, now, st ?? null),
@@ -380,7 +404,7 @@ export async function runScheduled(
 
     // Run the most-overdue monitors first (oldest next_check_at), then cap the
     // batch: an unbounded fan-out at CONCURRENCY can exceed the Worker
-    // subrequest/CPU budget and overrun the 12-min cadence / 5-min lease. The
+    // subrequest/CPU budget and overrun the 12-min cadence. The
     // remainder carries over to the next tick, where its already-past
     // next_check_at keeps it due - logged, never silently dropped.
     duePolled.sort(
@@ -394,7 +418,13 @@ export async function runScheduled(
     // Second-region confirmation (checks/region.ts): null when this install
     // confirms where the check ran.
     const remoteRecheck = regionalRechecker(env, opts.regional);
+    const checksStartBy = run.startedAt + (opts.checksStartByMs ?? CHECKS_START_BY_MS);
+    const leaveForNextRun = () => {
+      deferred++;
+      wakes.push(now);
+    };
     await mapLimit(duePolled, CONCURRENCY, async (m) => {
+      if (Date.now() >= checksStartBy) return leaveForNextRun();
       const st = states.get(m.id);
       // A domain or cert cycle judged from its cached read (checks/domain.ts,
       // checks/cert.ts) makes no request, so it reserves no fetch; plannedAt keeps that decision and the
@@ -433,11 +463,7 @@ export async function runScheduled(
         ),
         confirm ? probeFetchLimit(m) + (remote ? REMOTE_RECHECK_OVERHEAD : 0) : 0,
       );
-      if (!ticket) {
-        deferred++;
-        wakes.push(now);
-        return;
-      }
+      if (!ticket) return leaveForNextRun();
       let fetchesSpent: number | undefined;
       try {
         const outcome = await runMonitorCheck(m, {
@@ -481,7 +507,7 @@ export async function runScheduled(
     if (deferred > 0) {
       tally.skipped += deferred;
       console.log(
-        `[scheduler] ${duePolled.length} polled checks due; ran ${duePolled.length - deferred} within the ${budget.limits.plan} plan's budget, deferring ${deferred} to the next tick`,
+        `[scheduler] ${duePolled.length} polled checks due; ran ${duePolled.length - deferred} within the ${budget.limits.plan} plan's budget and the time a run has, deferring ${deferred} to the next tick`,
       );
     }
 
@@ -599,7 +625,14 @@ export async function runScheduled(
     const retention = resolveRetention(
       parseJSONSetting<Partial<RetentionConfig>>(settings.get("retention")),
     );
-    const claim = take > 0 ? [{ label: "outbox claim", stmt: claimDueStatement(env, Date.now(), take) }] : [];
+    const claimAt = Date.now();
+    const claim =
+      take > 0
+        ? [
+            { label: "outdated alerts", stmt: supersedeStaleStatement(env, claimAt) },
+            { label: "outbox claim", stmt: claimDueStatement(env, claimAt, CLAIM_LIMIT) },
+          ]
+        : [];
     // The upkeep, once per 12 minutes on the platform (lib/cadence.ts): only
     // what changed since the last run whose rollups landed (history/rollups.ts).
     const compaction = upkeep
@@ -623,7 +656,7 @@ export async function runScheduled(
 
     // Deliver what was claimed (independent; never fails the run).
     let notificationFailures = 0;
-    const claimed = claim.length > 0 ? tailResults[0] : null;
+    const claimed = claim.length > 0 ? tailResults[1] : null;
     if (claimed) {
       try {
         const entries = await outboxEntriesFromRows(env, (claimed.results ?? []) as OutboxRow[]);
@@ -631,6 +664,7 @@ export async function runScheduled(
         // pushes the run past its plan); the rest wait for the next run.
         const r = await processOutbox(env, Date.now(), take, entries, {
           canSpend: (d1) => budget.canSpendD1(d1),
+          until: run.startedAt + DELIVER_BY_MS,
         });
         notificationFailures = r.failed;
       } catch (e) {

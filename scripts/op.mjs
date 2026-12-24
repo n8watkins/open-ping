@@ -477,6 +477,7 @@ const INTERVAL_NOTES = {
   plan_minimum: "your plan's fastest",
   fast_monitor_limit: "over your plan's fast monitors",
   install_schedule: "this install's schedule",
+  run_capacity: "more monitors than one run can check",
 };
 
 /** "every minute", "every 12 minutes", "every hour", "every 2 hours". */
@@ -932,8 +933,9 @@ async function cmdCategoriesList({ api, out, flags }) {
   out.line(table(categories, [["ID", (c) => c.id], ["NAME", (c) => c.name], ["SLUG", (c) => c.slug]]));
 }
 
-/** active / upcoming / ended, as the MCP list_maintenance tool reports it. */
+/** active / upcoming / ended, as the install says; worked out here (weekly windows in UTC) for an older one. */
 export function maintenanceStatus(w, now = Date.now()) {
+  if (w.status) return w.status;
   if (now >= w.endsAt) return "ended";
   if (!w.recurrence) return now >= w.startsAt ? "active" : "upcoming";
   if (now < w.startsAt) return "upcoming";
@@ -960,7 +962,7 @@ async function cmdMaintenanceList({ api, out, flags }) {
       ["SCOPE", (w) => (w.scope === "global" ? "all monitors" : w.monitorIds.join(","))],
       ["STARTS", (w) => fmtTime(w.startsAt)],
       ["ENDS", (w) => fmtTime(w.endsAt)],
-      ["REPEATS", (w) => (w.recurrence ? `weekly d${w.recurrence.weekday} ${w.recurrence.start} UTC ${w.recurrence.durationMinutes}m` : "")],
+      ["REPEATS", (w) => (w.recurrence ? `weekly d${w.recurrence.weekday} ${w.recurrence.start} ${w.recurrence.timezone ?? "UTC"} ${w.recurrence.durationMinutes}m` : "")],
     ]),
   );
 }

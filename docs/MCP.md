@@ -135,7 +135,7 @@ Tools that change things:
 | `create_monitor` | Creates an http, heartbeat, dns, tcp or domain monitor and runs its first check right away (the result says how it went). A heartbeat's ping URL is in the result, and only there. |
 | `update_monitor` | Changes only the fields you pass. `config` and `public` are merged key by key (a config key set to `null` is removed); `schedule`, `notify` and `assertions` are replaced whole. Stored credentials are kept unless new ones are sent. The type cannot change. |
 | `pause_monitor`, `resume_monitor` | Pauses or resumes checks and alerts. |
-| `create_maintenance_window` | Schedules maintenance from `startsAt` (ISO 8601 or `now`) with `endsAt` or `durationMinutes`, for every monitor or a list of them, optionally weekly. |
+| `create_maintenance_window` | Schedules maintenance from `startsAt` (ISO 8601 or `now`) with `endsAt` or `durationMinutes`, for every monitor or a list of them, optionally weekly, in a `timezone` (UTC unless given) so it keeps its local time when the clocks change. |
 | `end_maintenance_window` | Ends an active window now; a weekly window also stops recurring. |
 | `update_status_page` | Changes only the fields you pass; `null` clears an optional text field. |
 | `post_incident_update` | Posts a status update (`investigating`, `identified`, `monitoring` or `resolved`, with a message) to an incident's public timeline. It shows publicly only while the incident is public, and it never opens or closes the incident. It also alerts the monitor's notification channels unless `notify` is `false`, and says how many alerts it queued. |

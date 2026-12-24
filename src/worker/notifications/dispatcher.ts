@@ -4,6 +4,7 @@ import { getChannel, recordChannelResult, secretFieldsFor } from "../db/channels
 import { getSubscription, recordPushResult } from "../db/push";
 import {
   claimDue,
+  holdForDelivery,
   markDeferred,
   markSent,
   markFailed,
@@ -44,8 +45,25 @@ import {
 import { assertSafeUrl } from "../lib/ssrf";
 import { DecryptError, isCiphertext } from "../lib/crypto";
 
+/** Tries for a record that can't be read; waiting won't fix it. */
 const MAX_ATTEMPTS = 5;
+/**
+ * How long a failing provider is retried (each wait doubles, up to an hour):
+ * an outage of an evening must not lose the alert for a monitor that is down.
+ */
+export const RETRY_WINDOW_MS = 24 * 60 * 60_000;
 const BATCH = 25;
+/**
+ * Records claimed at most, more than a pass can send: when a channel fails, the
+ * rest of its alerts wait and others take their place.
+ */
+export const CLAIM_LIMIT = 100;
+
+/** The attempt limit after a provider refused or didn't answer: none until the alert is a day old. */
+function providerMaxAttempts(delivery: Delivery, now: number): number {
+  const oldest = Math.min(...delivery.entries.map((e) => e.createdAt));
+  return now - oldest >= RETRY_WINDOW_MS ? MAX_ATTEMPTS : Number.MAX_SAFE_INTEGER;
+}
 
 /** A provider-specific destination check failed: never send anywhere else. */
 function invalidTarget(check: TargetCheck, prefix: string): SendResult | null {
@@ -281,22 +299,25 @@ export function newDeliveryCache(): DeliveryCache {
  * - a channel: the channel (once per channel per pass), `email_from` (once per
  *   pass, email only), marking the entry, and the channel's result;
  * - a payload that can't be read: only marking it failed;
- * - plus one in every case for marking it failed if delivery throws.
+ * - for both, holding the entry while it is sent (holdForDelivery), and one
+ *   more for marking it failed if delivery throws.
  */
 export function deliveryD1Cost(entry: OutboxEntry, cache: DeliveryCache): number {
   if (entry.payloadError || !isNotificationPayload(entry.payload)) return 1;
   // The device's kind is only known once it is read, so count either read.
   if (entry.channelType === "push") {
-    return 3 + (cache.vapid === undefined ? 1 : 0) + (cache.origin === undefined ? 1 : 0) + 1;
+    return 4 + (cache.vapid === undefined ? 1 : 0) + (cache.origin === undefined ? 1 : 0) + 1;
   }
   const channelRead = entry.channelId && !cache.channels.has(entry.channelId) ? 1 : 0;
   const fromRead = entry.channelType === "email" && cache.emailFrom === undefined ? 1 : 0;
-  return 2 + channelRead + fromRead + 1;
+  return 3 + channelRead + fromRead + 1;
 }
 
 /**
  * Process due outbox entries (PRD §12 outbox): deliver each independently,
- * record success/failure, retry transient failures with backoff, stop at max.
+ * record success/failure, retry transient failures with backoff for a day.
+ * Once a destination fails, its other alerts wait for the next pass, so one
+ * hanging provider costs a pass one timeout and never holds up the others.
  * Never throws - a provider failure must not break the monitoring cycle.
  *
  * With `canSpend`, each entry is delivered only if its worst-case D1 cost
@@ -314,16 +335,20 @@ export async function processOutbox(
    * claims them itself.
    */
   claimed?: OutboxEntry[],
-  opts: { canSpend?: (d1: number) => boolean } = {},
+  opts: {
+    canSpend?: (d1: number) => boolean;
+    /** Start no delivery after this time; the rest wait. */
+    until?: number;
+  } = {},
 ): Promise<{ processed: number; sent: number; failed: number }> {
   const take = outboxTake(limit);
   if (take === 0) return { processed: 0, sent: 0, failed: 0 };
   let due: OutboxEntry[];
   if (claimed) {
-    due = claimed.slice(0, take);
+    due = claimed;
   } else {
     try {
-      due = await claimDue(env, now, take);
+      due = await claimDue(env, now, CLAIM_LIMIT);
     } catch (e) {
       console.error("[dispatcher] claimDue failed", e);
       return { processed: 0, sent: 0, failed: 0 };
@@ -374,11 +399,16 @@ export async function processOutbox(
     }
   }
   const suppressed: OutboxEntry[] = [];
+  // Destinations that failed in this pass: their other alerts wait, in order.
+  const failing = new Set<string>();
+  let tried = 0;
 
   for (const delivery of plan) {
+    if (tried >= take || (opts.until !== undefined && Date.now() >= opts.until)) break;
     const entry = delivery.lead;
     const ids = idsOf(delivery);
     const destination = destinationOf(entry);
+    if (failing.has(destination)) continue;
     if (CAPPED.has(entry.eventType) && (sentRecently.get(destination) ?? 0) >= ALERT_CAP) {
       suppressed.push(...delivery.entries);
       continue;
@@ -388,6 +418,7 @@ export async function processOutbox(
       break;
     }
     processed += delivery.entries.length;
+    tried++;
     // A grouped alert's entries share their attempts from the first try on; the
     // most any of them has made is the one that counts.
     const attempts = Math.max(...delivery.entries.map((e) => e.attempts));
@@ -406,14 +437,22 @@ export async function processOutbox(
         failed++;
         continue;
       }
+      if (!(await holdForDelivery(env, ids, now))) {
+        processed -= delivery.entries.length;
+        continue;
+      }
 
       // Web Push entries target a device subscription, not a channel.
       if (entry.channelType === "push") {
-        const r = await deliverPush(env, ids, entry.target, attempts, payload, vapid, origin);
+        const maxAttempts = providerMaxAttempts(delivery, now);
+        const r = await deliverPush(env, ids, entry.target, attempts, payload, vapid, origin, maxAttempts);
         if (r === "sent") {
           sent++;
           sentRecently.set(destination, (sentRecently.get(destination) ?? 0) + 1);
-        } else if (r === "failed") failed++;
+        } else if (r === "failed") {
+          failed++;
+          failing.add(destination);
+        }
         // "pruned" (subscription gone/expired) is neither a send nor a failure.
         continue;
       }
@@ -444,12 +483,13 @@ export async function processOutbox(
         await recordChannelResult(env, channel.id, false, result.error ?? "deferred");
         failed++;
       } else {
+        failing.add(destination);
         await markFailed(
           env,
           ids,
           attempts + 1,
           result.error ?? "send_failed",
-          MAX_ATTEMPTS,
+          providerMaxAttempts(delivery, now),
           result.retryAfterMs,
         );
         await recordChannelResult(env, channel.id, false, result.error ?? "send_failed");
@@ -457,12 +497,13 @@ export async function processOutbox(
       }
     } catch (e) {
       failed++;
+      failing.add(destination);
       await markFailed(
         env,
         ids,
         attempts + 1,
         e instanceof Error ? e.message : "exception",
-        MAX_ATTEMPTS,
+        providerMaxAttempts(delivery, now),
       ).catch(() => {});
     }
   }
@@ -508,6 +549,7 @@ async function deliverPush(
   payload: NotificationPayload,
   loadVapid: () => Promise<VapidKeys | null>,
   loadOrigin: () => Promise<string | null>,
+  maxAttempts: number,
 ): Promise<PushOutcome> {
   let sub: Awaited<ReturnType<typeof getSubscription>>;
   try {
@@ -563,7 +605,7 @@ async function deliverPush(
     await markSent(env, ids);
     return "pruned";
   }
-  await markFailed(env, ids, attempts + 1, result.error ?? "push_failed", MAX_ATTEMPTS, result.retryAfterMs);
+  await markFailed(env, ids, attempts + 1, result.error ?? "push_failed", maxAttempts, result.retryAfterMs);
   await recordPushResult(env, sub.id, false);
   return "failed";
 }

@@ -35,7 +35,8 @@ OpenPing checks monitors from a **Cron Trigger that fires every 12 minutes**
   last failure / last error are tracked per channel).
 - Delivery goes through an **outbox** (`notification_outbox`) with retries.
   A row stuck in `pending`/`failed` carries a `last_error` explaining why;
-  `dead` means it exhausted retries.
+  `dead` means it was given up on after a day of retries, and `suppressed` that
+  it was no longer worth sending (the monitor had already recovered, for example).
   Sent and dead rows are cleared 30 days after they finish.
 - **Email:** with `RESEND_API_KEY` set, check that your Resend sending
   domain/sender is verified; without it, that your domain is onboarded for

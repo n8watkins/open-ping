@@ -3,6 +3,7 @@ import type { AppEnv } from "../types";
 import { getMonitorByHeartbeatToken } from "../db/monitors";
 import { recordHeartbeat } from "../checks/state";
 import { isMonitorInMaintenance } from "../db/maintenance";
+import { allowPublic } from "../lib/public-limit";
 import { isActiveAt } from "../lib/schedule";
 import { timingSafeEqual } from "../lib/timing";
 import type { HeartbeatConfig } from "../../shared/schemas";
@@ -28,6 +29,7 @@ const DEFAULT_ACCEPTED_METHODS = ["POST", "HEAD"];
 // tight-loop spam on a leaked token from exhausting the D1 write budget. A
 // throttled beat returns 200 (the monitor's liveness was already just recorded);
 // only the redundant follow-on writes are skipped.
+// (lib/public-limit.ts needs the resulting beats per minute, 12, to divide its units.)
 const MIN_INGEST_INTERVAL_MS = 5000;
 
 /** True iff `method` is accepted (defaulting to POST/HEAD when none configured). */
@@ -167,25 +169,34 @@ heartbeats.all("/:token", async (c) => {
   }
 
   const now = Date.now();
-  // Rate-limit: drop (but ack) beats that arrive within MIN_INGEST_INTERVAL_MS of
-  // the last recorded one, so a leaked token can't spam writes. A cheap indexed
-  // read; fails open if it errors so a real beat is never lost.
-  const last = await c.env.DB.prepare(
-    "SELECT last_beat_at FROM monitor_state WHERE monitor_id = ?",
-  )
-    .bind(monitor.id)
-    .first<{ last_beat_at: number | null }>()
-    .catch(() => null);
-  if (last?.last_beat_at != null && now - last.last_beat_at < MIN_INGEST_INTERVAL_MS) {
-    return c.json({ ok: true, monitor: monitor.id, throttled: true });
-  }
-
   const contentType = c.req.header("content-type") ?? "";
   const body = contentType.includes("application/json")
     ? await c.req.json().catch(() => undefined)
     : undefined;
 
   const payload = parseHeartbeatPayload(c.req.query(), body);
+
+  // Rate-limit: drop (but ack) beats that arrive within MIN_INGEST_INTERVAL_MS of
+  // the last recorded one, so a leaked token can't spam writes. One that says
+  // something new (a job failing right after a success, or passing on a quick
+  // retry) counts at once, but no more often per minute than the spacing allows.
+  // A cheap indexed read; fails open if it errors so a real beat is never lost.
+  const last = await c.env.DB.prepare(
+    "SELECT last_beat_at, state FROM monitor_state WHERE monitor_id = ?",
+  )
+    .bind(monitor.id)
+    .first<{ last_beat_at: number | null; state: string }>()
+    .catch(() => null);
+  const failed = (payload.exitStatus ?? 0) !== 0;
+  const sameResult = failed === (last?.state === "down");
+  if (
+    last?.last_beat_at != null &&
+    now - last.last_beat_at < MIN_INGEST_INTERVAL_MS &&
+    (sameResult || !(await allowPublic(c.env, `heartbeat:${monitor.id}`, 60_000 / MIN_INGEST_INTERVAL_MS)))
+  ) {
+    return c.json({ ok: true, monitor: monitor.id, throttled: true });
+  }
+
   // Suppress incidents/alerts and uptime accrual for beats that land during a
   // maintenance window OR outside the monitor's schedule window - the scheduler
   // already does this for HTTP checks (PRD §16/§7). The beat is still recorded

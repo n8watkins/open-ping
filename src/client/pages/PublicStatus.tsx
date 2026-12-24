@@ -46,7 +46,8 @@ type Overall =
   | "major_outage"
   | "maintenance"
   | "all_off"
-  | "awaiting_data";
+  | "awaiting_data"
+  | "delayed";
 
 type ServiceState =
   | "operational"
@@ -202,6 +203,14 @@ const OVERALL_META: Record<Overall, OverallMeta> = {
     icon: <Hourglass className="size-6" />,
     label: "Waiting for the first checks",
   },
+  // OpenPing's own checks stopped, so the states below are old news.
+  delayed: {
+    card: "border-line bg-surface-2/40",
+    iconWrap: "bg-surface-2",
+    text: "text-ink-muted",
+    icon: <Hourglass className="size-6" />,
+    label: "Monitoring is delayed, so this may be out of date",
+  },
 };
 
 // `all_off` with services on the page means every one of them is outside its
@@ -343,7 +352,8 @@ export default function PublicStatus({ asHome = false }: { asHome?: boolean } = 
   const activeMaintenance = data.maintenance.active;
   const hasCallouts = activeMaintenance.length > 0 || activeIncidents.length > 0;
 
-  const accentStyle: CSSProperties | undefined = page.accent
+  // The default accent is the dark theme's; left alone, each theme uses its own.
+  const accentStyle: CSSProperties | undefined = page.accent && page.accent.toLowerCase() !== "#6d8bff"
     ? ({ "--color-accent": page.accent } as CSSProperties)
     : undefined;
 
@@ -424,7 +434,7 @@ export default function PublicStatus({ asHome = false }: { asHome?: boolean } = 
                     read like a dead monitor: name the last check instead. */}
                 {overall === "awaiting_data"
                   ? "No checks have run yet"
-                  : overallMeta === ALL_SCHEDULED_OFF_META
+                  : overallMeta === ALL_SCHEDULED_OFF_META || overall === "delayed"
                     ? `Last check ${formatSince(updatedAt)}`
                     : `Updated ${formatRelativeTime(updatedAt)}`}
               </p>
@@ -793,17 +803,15 @@ function NoPublicPage() {
 function Notice({ title, message }: { title?: string; message: string }) {
   return (
     <div className="grid min-h-full place-items-center bg-canvas px-4 text-ink">
-      <div className="text-center">
+      <main className="text-center">
         <div className="mb-5 flex justify-center">
           <Logo />
         </div>
-        {title && (
-          <h1 className="mb-1 text-lg font-semibold tracking-tight text-ink">
-            {title}
-          </h1>
-        )}
+        <h1 className={cn("mb-1 text-lg font-semibold tracking-tight text-ink", !title && "sr-only")}>
+          {title ?? "Status page"}
+        </h1>
         <p className="text-sm text-ink-muted">{message}</p>
-      </div>
+      </main>
     </div>
   );
 }

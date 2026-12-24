@@ -118,7 +118,7 @@ export function MaintenanceExplainer({ exampleMonitor }: { exampleMonitor: strin
                   The same hours every week, set on the monitor (for example{" "}
                   <span className="whitespace-nowrap">Weekdays 8-5</span>). Off-hours are never checked, so there
                   is nothing to schedule here.{" "}
-                  <Link to="/monitors" className="text-accent hover:text-accent-hover hover:underline">
+                  <Link to="/monitors" className="text-accent underline hover:text-accent-hover">
                     See schedules
                   </Link>
                 </p>

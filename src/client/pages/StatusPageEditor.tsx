@@ -275,7 +275,8 @@ export default function StatusPageEditor() {
   if (loadError) {
     return (
       <div className="mx-auto max-w-3xl">
-        <div className="rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down">
+        <h1 className="mb-3 text-xl font-semibold tracking-tight text-ink">Couldn't load this status page</h1>
+        <div role="alert" className="rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down">
           {loadError}
         </div>
         <Link

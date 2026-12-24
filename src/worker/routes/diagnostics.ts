@@ -1,3 +1,4 @@
+import { isMonitoringDelayed } from "../lib/lease";
 import { Hono } from "hono";
 import type { AppEnv, Env } from "../types";
 import { requireAuth } from "../middleware/auth";
@@ -228,7 +229,7 @@ export async function buildDiagnostics(env: Env) {
     dbOk = false;
   }
 
-  const [lastSuccessful, lastFailed, recent, counts] = await Promise.all([
+  const [lastSuccessful, lastFailed, recent, counts, monitoringDelayed] = await Promise.all([
     env.DB.prepare(
       `SELECT ${RUN_COLUMNS} FROM scheduler_runs WHERE ok = 1 ORDER BY started_at DESC LIMIT 1`,
     ).first<SchedulerRunRow>(),
@@ -239,6 +240,7 @@ export async function buildDiagnostics(env: Env) {
       `SELECT ${RUN_COLUMNS} FROM scheduler_runs ORDER BY started_at DESC LIMIT 20`,
     ).all<SchedulerRunRow>(),
     gatherCounts(env),
+    isMonitoringDelayed(env, Date.now()),
   ]);
 
   return {
@@ -247,6 +249,7 @@ export async function buildDiagnostics(env: Env) {
     lastSuccessfulRun: lastSuccessful ? mapRun(lastSuccessful) : null,
     lastFailedRun: lastFailed ? mapRun(lastFailed) : null,
     recentRuns: (recent.results ?? []).map(mapRun),
+    monitoringDelayed,
     counts,
   };
 }

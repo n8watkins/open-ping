@@ -133,6 +133,15 @@ In the public feed such a service has `"uptime90d": null`, and a page of them ha
 
 ---
 
+## When monitoring itself has stopped
+
+If no run has finished for 40 minutes (three missed runs), the page can't know whether services still work, so the banner reads **Monitoring is delayed** instead of **All systems operational**.
+The public feed then has `"overall": "delayed"`, and the badge reads "monitoring delayed".
+An outage that is already known, active maintenance and off-hours keep their own banners.
+The app says the same on the Overview, and `GET /api/health` has `"monitoringDelayed": true`, so an outside uptime check can watch OpenPing itself.
+
+---
+
 ## Incident updates
 
 An incident can carry a timeline of status updates, as Instatus and Better Stack status pages do.

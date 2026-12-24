@@ -59,7 +59,12 @@ It shows when the update was posted and links to the incident in OpenPing.
 ## Delivery, retries and rate limits
 
 Alerts go through a durable outbox.
-A failed delivery is retried up to 5 times, waiting 1, 2, 4 and then 8 minutes (at most an hour), and each cron run (every 12 minutes) sends what is due.
+A failed delivery is retried for 24 hours, waiting 1, 2, 4 and then 8 minutes, and so on up to an hour, and each cron run (every 12 minutes) sends what is due.
+After a day it is given up on, and Settings > System counts it under **Alerts given up on**.
+An alert the channel refuses for good (a deleted webhook, a bad address) isn't retried that long.
+A channel that fails is tried once per run, and the others' alerts go first, so one broken channel doesn't hold up the rest.
+If a monitor recovers before its "down" alert could be sent, only the recovery is sent, never "down" after "recovered".
+A run marks the alerts it is about to send, so an overlapping run can't send them twice; if a run is cut off in the middle, they go out about 16 minutes later.
 When a provider rate-limits OpenPing (HTTP 429), the next attempt waits at least as long as it asked: Slack's, Teams' and Discord's `Retry-After` header, or Telegram's `retry_after`.
 The channel's row in **Alerts** shows the last error, for example `slack_error: no_service` or `telegram_error: Bad Request: chat not found`.
 

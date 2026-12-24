@@ -396,9 +396,19 @@ export default function Incidents() {
       )}
 
       {error && (
-        <p className="mt-4 rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down">
-          Could not load incidents: {error}
-        </p>
+        <div
+          role="alert"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down"
+        >
+          <span>Could not load incidents: {error}</span>
+          <button
+            type="button"
+            onClick={() => void reload()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink transition-colors hover:bg-surface-2"
+          >
+            Try again
+          </button>
+        </div>
       )}
 
       {/* Summary, list + detail */}
@@ -415,7 +425,7 @@ export default function Incidents() {
               <EventListSkeleton />
               <span className="sr-only" role="status">Loading incidents</span>
             </>
-          ) : (
+          ) : !data ? null /* The error above says why there is nothing to show. */ : (
             <>
               <IncidentSummary rangeLabel={label} summary={summary} partial={partial} />
               {incidents.length === 0 ? (
