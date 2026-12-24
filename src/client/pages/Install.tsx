@@ -4,7 +4,6 @@ import { ArrowLeft, Check, Copy, KeyRound } from "lucide-react";
 import { Logo } from "../components/Logo";
 import { useBootstrap } from "../lib/bootstrap";
 import { isLandingInstall } from "../lib/home";
-import { hostedOffer } from "../lib/hosted-offer";
 import { setPageMeta } from "../lib/meta";
 import { DEPLOY_BUTTON_URL, randomSecret } from "../lib/secrets";
 import { track } from "../lib/track";
@@ -100,7 +99,6 @@ const C = ({ children }: { children: ReactNode }) => (
 export default function Install() {
   const { status } = useBootstrap();
   const landing = isLandingInstall(status);
-  const offer = hostedOffer(status);
   useEffect(() => {
     setPageMeta({
       title: "Set up OpenPing in your own Cloudflare account",
@@ -263,17 +261,7 @@ export default function Install() {
           <a href={INSTALL_DOC} target="_blank" rel="noreferrer" className="font-semibold text-ink underline decoration-line underline-offset-4 hover:decoration-accent">
             full guide
           </a>{" "}
-          covers every secret and the common problems. Would rather not run it yourself?{" "}
-          {offer.open ? (
-            <a href={offer.signupUrl} className="font-semibold text-ink underline decoration-line underline-offset-4 hover:decoration-accent">
-              Start a free trial of OpenPing Hosted
-            </a>
-          ) : (
-            <Link to="/#pricing" className="font-semibold text-ink underline decoration-line underline-offset-4 hover:decoration-accent">
-              Join the Hosted waitlist
-            </Link>
-          )}
-          .
+          covers every secret and the common problems.
         </p>
       </main>
     </div>

@@ -5,7 +5,7 @@ import { getAdminGithubLogin, getAdminEmail } from "../lib/admin";
 import { getSetting } from "../db/settings";
 import { timingSafeEqual } from "../lib/timing";
 import { isValidMasterKey } from "../lib/crypto";
-import { homePage, hostedSignupUrl } from "../lib/home-page";
+import { homePage } from "../lib/home-page";
 import { waitlistEnabled } from "./waitlist";
 import { countPasskeys, getPasskey } from "../db/passkeys";
 import { relyingParty } from "../lib/passkey-ceremony";
@@ -78,8 +78,6 @@ apiAuth.get("/status", async (c) => {
     homePage: homePage(c.env),
     waitlistEnabled: waitlistEnabled(c.env),
     appSignIn: APP_SIGNIN_VERSION,
-    // Only once Hosted opens, so the answer is unchanged until then.
-    ...hostedOffer(c.env),
   });
 });
 
@@ -89,12 +87,6 @@ apiAuth.get("/status", async (c) => {
  * an older one to update first.
  */
 export const APP_SIGNIN_VERSION = 1;
-
-/** `hostedSignupUrl` for the landing page's trial buttons, present only when the var is set and valid. */
-function hostedOffer(env: AppEnv["Bindings"]): { hostedSignupUrl?: string } {
-  const url = hostedSignupUrl(env);
-  return url ? { hostedSignupUrl: url } : {};
-}
 
 /** Explicit logout. Requires a valid session + matching CSRF token. */
 apiAuth.post("/logout", async (c) => {

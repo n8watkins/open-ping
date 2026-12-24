@@ -100,6 +100,12 @@ describe("the live vars check", () => {
     );
   });
 
+  it("lets a deploy drop a retired var, and still reports one it would change", () => {
+    const live = { ...canonical, HOSTED_SIGNUP_URL: "https://app.example.com/sign-up" };
+    expect(varChanges(live, canonical)).toEqual([]);
+    expect(varChanges(live, { ...canonical, HOSTED_SIGNUP_URL: "" })).toHaveLength(1);
+  });
+
   it("reads the serving version and its plain-text vars from wrangler's JSON", () => {
     const status = JSON.stringify({
       versions: [

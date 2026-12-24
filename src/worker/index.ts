@@ -22,7 +22,7 @@ import { reportUsageAfterChange } from "./lib/plan-limits";
 import { hostedGate, hostedSchemaGate, refuseWhenHosted, signOutRedirect } from "./lib/hosted";
 import { starterFetch } from "./lib/hosted-starter";
 import { HANDOFF_PATH, INTERNAL_PATH_PREFIX } from "../shared/hosted-contract";
-import { homePage, hostedSignupUrl, withLandingHead } from "./lib/home-page";
+import { homePage, withLandingHead } from "./lib/home-page";
 import { SENTRY_TUNNEL_PATH, sentryOptions, sentryTunnel, withErrorReportingMeta } from "./lib/error-reporting";
 import { isClientRoute } from "../shared/client-routes";
 import {
@@ -242,7 +242,7 @@ app.all("*", async (c) => {
     let html = await shell.text();
     // On the canonical install `/` is the marketing page: write its title,
     // description and link-preview tags into the shell (lib/home-page.ts).
-    if (landing) html = withLandingHead(html, siteOrigin(c.env.APP_URL, c.req.url), hostedSignupUrl(c.env) !== null);
+    if (landing) html = withLandingHead(html, siteOrigin(c.env.APP_URL, c.req.url));
     html = withErrorReportingMeta(html, sentryDsn);
     return new Response(html, { status, headers });
   }

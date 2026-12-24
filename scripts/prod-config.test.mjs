@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildProdConfig, parseJsonc } from "./prod-config.mjs";
+import { RETIRED_VARS, buildProdConfig, parseJsonc } from "./prod-config.mjs";
 
 const ID = "11111111-2222-3333-4444-555555555555";
 const template = parseJsonc(readFileSync("wrangler.jsonc", "utf8"));
@@ -89,6 +89,12 @@ describe("buildProdConfig", () => {
     expect(() =>
       buildProdConfig(template, { database_id: ID, vars: { WAITLIST_ENABLE: "true" } }),
     ).toThrow(/unknown var "WAITLIST_ENABLE"/);
+  });
+
+  it("leaves out vars that no longer do anything, so an old deploy.local.json still deploys", () => {
+    const old = { HOME_PAGE: "landing", HOSTED_SIGNUP_URL: "https://app.example.com/sign-up" };
+    expect(buildProdConfig(template, { database_id: ID, vars: old }).vars).toEqual({ ...template.vars, HOME_PAGE: "landing" });
+    for (const name of RETIRED_VARS) expect(template.vars).not.toHaveProperty(name);
   });
 
   it("rejects non-string var values", () => {
