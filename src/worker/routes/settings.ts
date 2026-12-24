@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { DateTime } from "luxon";
 import type { AppEnv } from "../types";
 import { requireAuth } from "../middleware/auth";
-import { getExportableSettings, setSetting } from "../db/settings";
+import { getExportableSettings, getSetting, setSetting } from "../db/settings";
 import { hostedMode } from "../lib/hosted";
 import { HOSTED_ERRORS } from "../../shared/hosted-contract";
 
@@ -164,6 +164,20 @@ settings.put("/", async (c) => {
     const error = validate ? validate(str) : null;
     if (error) {
       return c.json({ error: "validation", key, message: error }, 400);
+    }
+    // Sign-in links are built on this address, so whoever sets it receives the
+    // admin's next sign-in link: only the owner's browser session may, never a
+    // token, not even an admin one (docs/SECURITY.md, "API tokens"). Sending
+    // back the value it already has is fine.
+    if (key === "app_url" && !c.get("session") && str !== ((await getSetting(c.env, "app_url")) ?? "")) {
+      return c.json(
+        {
+          error: "session_required",
+          key,
+          message: "Only a signed-in browser session can change the installation URL; no API token can.",
+        },
+        403,
+      );
     }
     pending.push({ key, value: str });
   }
