@@ -329,14 +329,21 @@ A Basic auth user name is not treated as a secret.
 
 ## Outbound alert destinations
 
-Chat-app channels can only send to their provider, checked when a channel is saved and again before every delivery, so a hand-edited row cannot redirect a capability:
+Chat-app channels can only be saved with an address of their provider:
 
 - Slack: `https://hooks.slack.com/services/...` or `https://hooks.slack-gov.com/services/...`.
 - Microsoft Teams: an https host ending in `.environment.api.powerplatform.com` or `.logic.azure.com`, with `/workflows/` in the path.
+- Discord: `https://discord.com/api/webhooks/...`, or the same path on `discordapp.com` or a `canary.` or `ptb.` host of either.
 - Telegram: always `https://api.telegram.org`, and the bot token must match the BotFather format, so it cannot alter the request path.
 
-Discord, Slack, Teams and generic webhook URLs also pass the same SSRF guard as monitor checks (no private, loopback, link-local or metadata addresses, no embedded credentials).
-Provider error text stored in `last_error` has the webhook URL or bot token removed before it is saved.
+For Slack, Teams and Telegram this is checked again before every delivery, so a hand-edited row cannot redirect a capability.
+A Discord channel saved with another address before this check existed keeps sending there, so that an update never silences its alerts; it can reach nothing that a generic webhook can't.
+
+Discord, Slack, Teams and generic webhook URLs and Web Push endpoints also pass the same SSRF guard as monitor checks (no private, loopback, link-local or metadata addresses, no embedded credentials).
+The receiver can't get around it with a redirect, which is a failed delivery (`redirect_not_followed`).
+The one exception is a generic webhook that answers `307` or `308`: that is followed, at most 3 times, to an https address that passes the guard.
+
+Error text from the other side is shown and stored in `last_error`, so the webhook URL (also just its path, or a key out of it), the signing secret, the push endpoint and the bot token are taken out of it first.
 See [Alert channels](./ALERT_CHANNELS.md) for the URL patterns and the sources they were checked against.
 
 ## Backups and restores

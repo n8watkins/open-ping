@@ -1,8 +1,9 @@
 /**
  * Destination validation for the chat-app alert channels (Slack, Microsoft
- * Teams, Telegram). Shared by the API (create/update validation), the
+ * Teams, Discord, Telegram). Shared by the API (create/update validation), the
  * dispatcher (checked again before every delivery, so a stored or hand-edited
  * config can never send a capability somewhere else) and the Integrations form.
+ * Discord is checked when it is saved only: see {@link checkDiscordWebhookUrl}.
  *
  * Each provider only accepts its own hosts, so these channels can never be
  * pointed at an arbitrary server: anything else belongs in a generic webhook.
@@ -24,6 +25,13 @@ export const TEAMS_WEBHOOK_HOST_SUFFIXES: readonly string[] = [
   ".environment.api.powerplatform.com",
   ".logic.azure.com",
 ];
+
+/** Discord's API hosts: today's, the older one it still answers on, and its test clients'. */
+export const DISCORD_WEBHOOK_HOSTS: readonly string[] = ["discord.com", "discordapp.com"].flatMap((host) => [
+  host,
+  `canary.${host}`,
+  `ptb.${host}`,
+]);
 
 const MAX_URL = 2048;
 
@@ -69,6 +77,25 @@ export function checkTeamsWebhookUrl(raw: string): TargetCheck {
   return { ok: true };
 }
 
+/**
+ * `https://discord.com/api/webhooks/<id>/<token>`, with or without an API
+ * version (`/api/v10/...`) and a query (`?thread_id=...`).
+ *
+ * Not part of the check before a delivery: Discord channels could point
+ * anywhere until this check was added, and an update must not stop the alerts
+ * of one that goes through a relay. Such a channel can reach nothing a generic
+ * webhook can't.
+ */
+export function checkDiscordWebhookUrl(raw: string): TargetCheck {
+  const url = parseHttps(raw);
+  if (!(url instanceof URL)) return url;
+  if (!DISCORD_WEBHOOK_HOSTS.includes(url.hostname)) return { ok: false, reason: "not_discord_host" };
+  if (!/^\/api(\/v\d+)?\/webhooks\/\d+\/[\w-]+\/?$/.test(url.pathname)) {
+    return { ok: false, reason: "not_discord_webhook" };
+  }
+  return { ok: true };
+}
+
 /** `<bot id>:<secret>`, as BotFather prints it. */
 export const TELEGRAM_BOT_TOKEN_RE = /^[0-9]{1,20}:[A-Za-z0-9_-]{20,100}$/;
 
@@ -95,6 +122,9 @@ export const TARGET_REASON_MESSAGES: Record<string, string> = {
   not_teams_host:
     "A Teams Workflows URL is on environment.api.powerplatform.com (or logic.azure.com for Azure Logic Apps).",
   not_teams_workflow: "Copy the full URL from the workflow's \"When a Teams webhook request is received\" trigger.",
+  not_discord_host:
+    "A Discord webhook URL starts with https://discord.com/api/webhooks/. For any other address, add a Webhook channel.",
+  not_discord_webhook: "A Discord webhook URL looks like https://discord.com/api/webhooks/0000/XXXX.",
   invalid_bot_token: "A bot token looks like 123456789:AA... (copy it from BotFather).",
   invalid_chat_id: "A chat id is a number such as -1001234567890, or a public @channelname.",
 };
