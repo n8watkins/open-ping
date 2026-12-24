@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import {
   checksText,
@@ -453,5 +455,16 @@ describe("incident updates and the monthly report", () => {
     expect(r.code).toBe(2);
     expect(r.stderr).toContain("--month must be YYYY-MM");
     expect(r.calls).toHaveLength(0);
+  });
+});
+
+describe("a reader that stops early (op status | head)", () => {
+  it("ends the command quietly", async () => {
+    const child = spawn(process.execPath, [fileURLToPath(new URL("./op.mjs", import.meta.url)), "--help"]);
+    child.stdout.destroy();
+    let stderr = "";
+    child.stderr.on("data", (d) => (stderr += d));
+    const code = await new Promise((resolve) => child.on("close", resolve));
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
   });
 });
