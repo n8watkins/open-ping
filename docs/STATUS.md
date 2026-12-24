@@ -15,26 +15,21 @@ Last updated: 2026-11-01.
 - Features: HTTP, heartbeat (cron job), TCP, DNS, domain and SSL certificate checks, status pages, a second-region check before alerting, email and push alerts, the MCP server ([MCP.md](./MCP.md)) and the CLI ([CLI.md](./CLI.md)).
 - The waitlist form links the privacy notice (#80); this reaches the live site with the next release.
 
-### OpenPing Hosted (paid, run by you): built, not switched on
+### OpenPing Hosted: dropped
 
-- Pricing (decision D13 in [hosted/DECISIONS.md](./hosted/DECISIONS.md)): $24 a year for 20 monitors at 12 minutes and 2 status pages.
-- Add-ons: 1-minute checks on 5 monitors for $24 a year, +25 monitor packs for $24 a year (up to 4), +5 fast packs for $36 a year (up to 3).
-- Trial: 30 days, 5 monitors, no card.
-- Margins: about 73 to 85% on the base plan and 65 to 77% with fast checks ([HOSTED_PLAN.md](./HOSTED_PLAN.md)).
-- Built and reviewed: sign-up and provisioning, Stripe billing (test mode, against fakes), trials, cancellation, export-first deletion, canary releases, service monitoring, and the admin console locked to your passkeys.
-- Two ways to start: starter mode at about $5 a month with `name.openping.n8builds.dev` addresses (break-even about 3 customers), or the full Workers for Platforms setup at about $30 a month (break-even about 16 customers).
-- Waiting on: the owner setup in section 6, then the staging drills ([hosted/LAUNCH_DRILLS.md](./hosted/LAUNCH_DRILLS.md)) and a 7-day soak.
+- OpenPing is self-host only. The paid hosting code never went live and is removed; the last version is in git at [`24f85f7`](https://github.com/n8watkins/open-ping/tree/24f85f7f7c75459733d438e663633c2b51e92c1b/platform).
+- Still to remove: the waitlist, the pricing and landing copy, `docs/legal/`, and the hosted mode in the Worker.
 
 ### Legal: drafted
 
-- The Terms of Service and the Privacy Policy are served at /terms and /privacy, with data deleted 60 days after checks stop (decision D12).
+- The Terms of Service and the Privacy Policy were written for Hosted, whose code served them, with data deleted 60 days after checks stop (decision D12).
 - Both still have `[TO FILL]` blanks (legal name, postal address, retention periods, mailbox provider, EU and UK, minimum age, analytics) and need a review.
 
 ### Android app: built, not yet tried on a phone
 
 - Sign-in through the phone's browser and push alerts are built; CI builds a debug APK on every change ([ANDROID.md](./ANDROID.md)).
 - The latest APK is at `Downloads\openping-android\app-debug.apk`.
-- It works with Hosted and with any self-hosted install.
+- It works with any self-hosted install.
 - Later: a notification relay so self-hosted installs get push without their own Firebase project ([MOBILE_PLAN.md](./MOBILE_PLAN.md)).
 
 ## Owner to-do list, in order
@@ -42,9 +37,8 @@ Last updated: 2026-11-01.
 1. [ ] Install the debug APK on your phone and try signing in (section 8, first item).
        If sign-in fails, note which browser opened.
 2. [ ] Fill in the `[TO FILL]` blanks in the Privacy Policy and Terms, and review them (section 7).
-3. [ ] When you want Hosted live, work through section 6, starting with its decisions: the address, starter mode or the full setup, and whether Hosted gets its own Cloudflare account.
-4. [ ] Optional, any time: own-domain alert email, Web Push, a real outage drill, and the Deploy to Cloudflare click test (sections 2 to 5).
-5. [ ] Later: Google Play and Firebase for the app (section 8).
+3. [ ] Optional, any time: own-domain alert email, Web Push, a real outage drill, and the Deploy to Cloudflare click test (sections 2 to 5).
+4. [ ] Later: Google Play and Firebase for the app (section 8).
 
 Done:
 
@@ -58,8 +52,6 @@ Done:
 - [x] Refresh [HANDOFF.md](./HANDOFF.md) (2026-11-02).
 - [ ] Android, from [MOBILE_PLAN.md](./MOBILE_PLAN.md): the home-screen status widget and biometric unlock.
 - [ ] Later: the notification relay for self-hosted installs ([MOBILE_PLAN.md](./MOBILE_PLAN.md#later-a-notification-relay-for-self-hosted-installs)).
-- [ ] After the owner's section 6 setup: the Hosted staging drills, load test and restore drill ([hosted/LAUNCH_DRILLS.md](./hosted/LAUNCH_DRILLS.md)), then the 7-day soak.
-- [ ] After the owner fills the legal blanks: point the waitlist's privacy link at the Hosted domain's /privacy (`PRIVACY_NOTICE_URL` in `WaitlistForm.tsx`).
 
 ## Keys
 
@@ -68,5 +60,4 @@ New values go into the owner's pass-env store and are sent with `pass-env pipe <
 
 - [ ] `API_TOKEN` (the CLI and MCP connector token, `OPENPING_TOKEN` locally): needs a new value. Make it in the app, then update the CLI file and the MCP connector header.
 - [ ] Stripe webhook secret: confirm whether OpenPing uses Stripe webhooks; if it does, roll the secret in Stripe.
-- [ ] Hosted platform keys, needed only when it launches (neither Worker has them): `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `PLATFORM_KEY`, `PLATFORM_CALL_SECRET`, `HANDOFF_SIGNING_KEY`, `CF_API_TOKEN`, `VAPID_PRIVATE_KEY`, `SETUP_TOKEN`.
 - [x] `MASTER_KEY`, `GITHUB_CLIENT_SECRET`, `RESEND_API_KEY`: set on the Worker.

@@ -4,12 +4,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /**
- * Hosted customers can share a parent domain with each other, the platform
- * and the owner's other sites (customers at <slug>.openping.n8builds.dev).
- * Every cookie must stay on the exact host that set it: no cookie anywhere in
- * OpenPing or the platform may carry a Domain attribute, which would send it
- * to every sibling host (docs/hosted/CONTRACT.md, section 10). This reads the
- * source, so a new cookie with a Domain fails here before review.
+ * An install can share a parent domain with its owner's other sites. Every
+ * cookie must stay on the exact host that set it: no cookie anywhere in
+ * OpenPing may carry a Domain attribute, which would send it to every sibling
+ * host. This reads the source, so a new cookie with a Domain fails here before
+ * review.
  */
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -24,12 +23,11 @@ function sources(dir: string): string[] {
   return out;
 }
 
-const files = [...sources(join(ROOT, "src/worker")), ...sources(join(ROOT, "platform/src"))];
+const files = sources(join(ROOT, "src/worker"));
 
 describe("cookie scope", () => {
   it("finds the cookie code it checks", () => {
     expect(files.some((f) => f.endsWith("lib/sessions.ts"))).toBe(true);
-    expect(files.some((f) => f.endsWith("auth/cookies.ts"))).toBe(true);
   });
 
   it("never sets a cookie with a Domain attribute", () => {

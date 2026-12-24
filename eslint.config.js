@@ -10,8 +10,6 @@ import tseslint from "typescript-eslint";
 export default defineConfig([
   globalIgnores([
     "dist/",
-    ".tenant-bundle/",
-    ".hosted-drills/",
     ".wrangler/",
     "coverage/",
     "e2e/.state/",
@@ -46,9 +44,8 @@ export default defineConfig([
     },
   },
   {
-    // The Workers (OpenPing's and the Hosted platform's), and the service
-    // worker the browser installs.
-    files: ["src/worker/**/*.ts", "platform/src/**/*.ts", "platform/test/**/*.ts", "public/**/*.js", "scripts/region-probe/*.mjs", "scripts/hosted-drills/echo-worker/*.js"],
+    // The Worker, and the service worker the browser installs.
+    files: ["src/worker/**/*.ts", "public/**/*.js", "scripts/region-probe/*.mjs"],
     languageOptions: { globals: globals.serviceworker },
   },
   {
@@ -58,7 +55,7 @@ export default defineConfig([
   },
   {
     // Node tooling: scripts and configs.
-    files: ["scripts/**/*.{mjs,ts}", "e2e/**/*.{mjs,ts}", "*.config.{js,ts}", "platform/*.config.ts", "apps/android/*.config.ts"],
+    files: ["scripts/**/*.{mjs,ts}", "e2e/**/*.{mjs,ts}", "*.config.{js,ts}", "apps/android/*.config.ts"],
     languageOptions: { globals: globals.node },
   },
   {

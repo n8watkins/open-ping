@@ -2,7 +2,7 @@
 
 Written 2026-10-28.
 This plan answers six questions about how the landing page explains the two ways to get OpenPing, what "signing in" means, which login methods to offer, and what to build when.
-It fits the stages and gates in [the Hosted plan](./HOSTED_PLAN.md) and does not change them.
+It fits the stages and gates in [the Hosted plan](https://github.com/n8watkins/open-ping/blob/24f85f7f7c75459733d438e663633c2b51e92c1b/docs/HOSTED_PLAN.md) (since dropped and removed: OpenPing is self-host only) and does not change them.
 Competitor facts were checked on 2026-10-28 unless a source says otherwise.
 
 ## The short version

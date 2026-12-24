@@ -69,7 +69,8 @@ import { track, type TrackedEvent } from "../lib/track";
 
 const GITHUB_URL = "https://github.com/n8watkins/open-ping";
 const GITHUB_ISSUES_URL = "https://github.com/n8watkins/open-ping/issues";
-const HOSTED_PLAN_URL = `${GITHUB_URL}/blob/main/docs/HOSTED_PLAN.md`;
+// The plan is no longer on main, so this points at the last commit that had it.
+const HOSTED_PLAN_URL = `${GITHUB_URL}/blob/24f85f7f7c75459733d438e663633c2b51e92c1b/docs/HOSTED_PLAN.md`;
 /** Where every "Deploy free" button goes: the step-by-step guide. */
 const DEPLOY_PATH = "/install";
 const N8BUILDS_URL = "https://n8builds.dev";

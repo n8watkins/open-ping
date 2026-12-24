@@ -90,7 +90,6 @@ secret, custom domains, and a verify-it's-working checklist.
 ## Documentation
 
 - [Install](./docs/INSTALL.md) - from clone to a deployed install (plus a local-dev quickstart)
-- [Hosted plan](./docs/HOSTED_PLAN.md) - the staged plan for OpenPing Hosted and its waitlist
 - [Monitor types](./docs/MONITOR_TYPES.md) - every check type, its config, and what the runtime can't do
 - [Alert channels](./docs/ALERT_CHANNELS.md) - set up Slack, Teams, Telegram, Discord, email and webhook alerts
 - [Status pages](./docs/STATUS_PAGES.md) - categories and multiple per-category public status pages

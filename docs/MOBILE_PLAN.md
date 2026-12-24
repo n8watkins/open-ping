@@ -129,5 +129,5 @@ Every PR that changes the UI meets these, and its description says so:
 ## Order with the rest of the roadmap
 
 1. Finish the UX work (#42, #43), then M1, which touches the same files.
-2. Hosted waves 1 to 3 continue in parallel where files don't overlap (the platform lives in `platform/`).
+2. Hosted waves 1 to 3 continue in parallel where files don't overlap (the platform lived in `platform/`, since removed).
 3. M2 after Hosted wave 3, so the Android app can offer Hosted sign-in from day one.
