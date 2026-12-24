@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildProdConfig, parseJsonc } from "./prod-config.mjs";
+import { RETIRED_VARS, buildProdConfig, parseJsonc } from "./prod-config.mjs";
 
 const ID = "11111111-2222-3333-4444-555555555555";
 const template = parseJsonc(readFileSync("wrangler.jsonc", "utf8"));
@@ -37,10 +37,10 @@ describe("buildProdConfig", () => {
   it("swaps in the database id and overrides vars, keeping everything else", () => {
     const config = buildProdConfig(template, {
       database_id: ID,
-      vars: { WAITLIST_ENABLED: "true" },
+      vars: { HOME_PAGE: "landing" },
     });
     expect(config.d1_databases[0]).toEqual({ ...template.d1_databases[0], database_id: ID });
-    expect(config.vars).toEqual({ ...template.vars, WAITLIST_ENABLED: "true" });
+    expect(config.vars).toEqual({ ...template.vars, HOME_PAGE: "landing" });
     expect(config.triggers).toEqual(template.triggers);
     expect(config.main).toBe(template.main);
   });
@@ -87,13 +87,19 @@ describe("buildProdConfig", () => {
 
   it("rejects a var the template does not define, so typos fail loudly", () => {
     expect(() =>
-      buildProdConfig(template, { database_id: ID, vars: { WAITLIST_ENABLE: "true" } }),
-    ).toThrow(/unknown var "WAITLIST_ENABLE"/);
+      buildProdConfig(template, { database_id: ID, vars: { HOME_PAG: "true" } }),
+    ).toThrow(/unknown var "HOME_PAG"/);
+  });
+
+  it("leaves out vars that no longer do anything, so an old deploy.local.json still deploys", () => {
+    const old = { HOME_PAGE: "landing", WAITLIST_ENABLED: "true", HOSTED_SIGNUP_URL: "" };
+    expect(buildProdConfig(template, { database_id: ID, vars: old }).vars).toEqual({ ...template.vars, HOME_PAGE: "landing" });
+    for (const name of RETIRED_VARS) expect(template.vars).not.toHaveProperty(name);
   });
 
   it("rejects non-string var values", () => {
     expect(() =>
-      buildProdConfig(template, { database_id: ID, vars: { WAITLIST_ENABLED: true } }),
+      buildProdConfig(template, { database_id: ID, vars: { HOME_PAGE: true } }),
     ).toThrow(/must be a string/);
   });
 });

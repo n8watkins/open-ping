@@ -36,7 +36,7 @@ The deploy form asks for:
 - **`MASTER_KEY` and `SETUP_TOKEN`**, the two required secrets.
   Generate each with `openssl rand -base64 32`, or with the generator on [the install page](https://openping.n8builds.dev/install#generate), which makes them in your browser and sends them nowhere.
   **Save both in your password manager before you deploy**: Cloudflare never shows a secret again, `SETUP_TOKEN` unlocks the setup page, and `MASTER_KEY` is the only key to your encrypted data ([Backup & restore](./BACKUP.md)).
-- **`WORKERS_PLAN`, `WAITLIST_ENABLED` and `HOME_PAGE`.** Keep the defaults (`free`, `false`, `status`), or set `WORKERS_PLAN` to `paid` on Workers Paid.
+- **`WORKERS_PLAN` and `HOME_PAGE`.** Keep the defaults (`free`, `status`), or set `WORKERS_PLAN` to `paid` on Workers Paid.
 
 When the build finishes:
 
@@ -52,12 +52,7 @@ Good to know:
 - **Upgrading.** The new repository is a copy, not a fork, so it doesn't follow this one by itself.
   To upgrade, pull this repository's `main` into your copy and push; Workers Builds migrates and deploys ([Upgrading](./UPGRADE.md)).
 - **A missing secret.** If you skipped `MASTER_KEY` or `SETUP_TOKEN`, the setup page says which one is missing and how to add it in the dashboard.
-- **Turnstile and the waitlist.** Only the canonical install collects the Hosted waitlist (`WAITLIST_ENABLED`), and its form is protected by Cloudflare Turnstile (`TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`).
-  With `WAITLIST_ENABLED` on and either key missing, sign-ups are refused and the Worker logs `turnstile_not_configured`; it never silently skips the check.
-  If you run a waitlist without Turnstile on purpose (local development, a private copy), set the var `TURNSTILE` to `off` in `wrangler.jsonc`.
-  Optionally set `TURNSTILE_HOSTNAMES` to a comma-separated list of the hostnames Cloudflare may report back.
-  A normal self-hosted install keeps `WAITLIST_ENABLED` at `false` and needs none of this.
-- **Changing vars.** `WORKERS_PLAN`, `WAITLIST_ENABLED` and `HOME_PAGE` live in your copy's `wrangler.jsonc`; change them there and push, because each deploy resets vars to that file.
+- **Changing vars.** `WORKERS_PLAN` and `HOME_PAGE` live in your copy's `wrangler.jsonc`; change them there and push, because each deploy resets vars to that file.
 - **Limits.** The button needs a public repository on github.com or gitlab.com, and deploys Workers only ([Cloudflare's docs](https://developers.cloudflare.com/workers/platform/deploy-buttons/)).
 
 ---
@@ -330,9 +325,6 @@ The `ratelimits` entry named `EVENT_LIMITER` in `wrangler.jsonc` caps that page'
 The one named `PUBLIC_LIMITER` caps "Is it down?" and sign-in attempts on every install; keep it, and its limit of 3000, as it is.
 Each `namespace_id` only has to be an integer no other Worker in your account uses for a rate limiter; Workers with the same one share their counts.
 
-Leave `HOSTED_SIGNUP_URL` empty too.
-On the canonical install it switches the marketing page from the OpenPing Hosted waitlist to the free trial, linking to the Hosted sign-up page; it must be an `https` address, and anything else leaves the waitlist in place.
-
 ---
 
 ## 7. (Optional) Add a custom domain
@@ -399,9 +391,10 @@ A quick checklist to confirm a healthy install:
   and `db: true`:
   ```bash
   curl https://status.example.com/api/health
-  # {"ok":true,"name":"OpenPing","version":"…","time":"…","db":true}
+  # {"ok":true,"name":"OpenPing","version":"…","time":"…","db":true,"monitoringDelayed":false}
   ```
-  (`db: true` means the database answers and has its tables. Otherwise both are `false` and the status is `503`.)
+  (`db: true` means the database answers and has its tables. Otherwise both are `false` and the status is `503`.
+  `monitoringDelayed: true` means no cron run has finished for 40 minutes, so checks have stopped.)
 - **Cron is firing** - after ~12 minutes, **Settings > System** in the app
   (and the `scheduler_runs` table) should show recent scheduled runs. You can
   also see the Cron Trigger in the Cloudflare dashboard under **Workers → your

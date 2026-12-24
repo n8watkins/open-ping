@@ -6,7 +6,6 @@ import { createSession, destroySession, endCurrentSession, getSession } from "..
 import { allowPublicCaller, PUBLIC_LIMIT_RETRY_SECONDS } from "../lib/public-limit";
 import { openState, signState } from "../lib/signed-state";
 import { timingSafeEqual } from "../lib/timing";
-import { hostedProps } from "../lib/hosted";
 import { renderPlainPage } from "../lib/plain-page";
 import { getAdminEmail } from "../lib/admin";
 import { getSetting } from "../db/settings";
@@ -39,7 +38,7 @@ import {
  *    the browser is signed in already, and only for a request the browser
  *    started itself (Sec-Fetch-Site: none, as from an app): a link on a web
  *    page can't start it.
- * 2. Every sign-in (GitHub, the email link, a passkey, the Hosted hand-off)
+ * 2. Every sign-in (GitHub, the email link, a passkey)
  *    ends at `afterSignInPath`, which sends a browser with that cookie to
  *    `GET /auth/app/finish` instead of the dashboard.
  * 3. finish shows "Open the OpenPing app": its link carries a one-time code
@@ -69,7 +68,7 @@ type Ctx = Context<AppEnv>;
 
 /**
  * `__Host-`: the browser only takes it from this exact origin, over https,
- * for "/", so no sibling subdomain (another Hosted customer) can plant one.
+ * for "/", so no sibling subdomain can plant one.
  */
 export const PENDING_COOKIE = "__Host-op_app_signin";
 /** How long the browser may take to sign in, from the app's tap. */
@@ -205,15 +204,6 @@ appSignIn.get("/start", async (c) => {
 
   // Always a fresh sign-in, even when this browser is signed in already: the
   // app gets a session only for someone who just proved it's them.
-  // OpenPing Hosted signs its customers in on the platform (asked to sign in
-  // again, `reauth=1`), which hands the browser back to /auth/hosted, which
-  // ends at afterSignInPath.
-  const hosted = hostedProps(c);
-  if (hosted) {
-    const signIn = new URL(hosted.tenant.urls.signIn);
-    signIn.searchParams.set("reauth", "1");
-    return c.redirect(signIn.toString(), 302);
-  }
   return c.redirect("/login?app=1", 302);
 });
 
@@ -238,12 +228,6 @@ appSignIn.get("/finish", async (c) => {
   if (session.id === pending.priorSession || session.created_at < pending.startedAt) {
     return startAgainPage(c, "Sign in again", "The app needs a new sign-in, made after you tapped Sign in in the app.", 403);
   }
-  // A support session (the owner helping a Hosted customer) is short and
-  // audited, and stays in the browser it was given to.
-  if (session.identity_kind === "hosted_support") {
-    return startAgainPage(c, "Support sessions stay in the browser", "A support sign-in can't be moved to the app.", 403);
-  }
-
   const code = randomToken(32);
   const now = Date.now();
   const data: AppCode = { challenge: pending.challenge, identity: session.identity, identityKind: session.identity_kind };
@@ -396,7 +380,7 @@ function parsePending(data: unknown): PendingSignIn | null {
   };
 }
 
-const IDENTITY_KINDS: readonly IdentityKind[] = ["github", "email", "passkey", "hosted"];
+const IDENTITY_KINDS: readonly IdentityKind[] = ["github", "email", "passkey"];
 
 function parseCode(raw: string | null): AppCode | null {
   try {

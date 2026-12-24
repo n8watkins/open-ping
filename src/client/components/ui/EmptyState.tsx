@@ -8,12 +8,15 @@ export function EmptyState({
   description,
   action,
   className,
+  heading: Heading = "h2",
 }: {
   icon?: ReactNode;
   title: string;
   description?: string;
   action?: ReactNode;
   className?: string;
+  /** "h1" when this is all the page shows. */
+  heading?: "h1" | "h2";
 }) {
   return (
     <div
@@ -27,7 +30,7 @@ export function EmptyState({
           {icon}
         </span>
       )}
-      <h2 className="text-base font-medium text-ink">{title}</h2>
+      <Heading className="text-base font-medium text-ink">{title}</Heading>
       {description && <p className="max-w-sm text-sm text-ink-muted">{description}</p>}
       {action && <div className="mt-1">{action}</div>}
     </div>

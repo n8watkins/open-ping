@@ -19,7 +19,7 @@ On the **Developers** page each resource is a row with a Read and an Edit checkb
 
 | Category | Resource | Actions |
 | --- | --- | --- |
-| Monitoring | `monitors` | `read`, `edit` (add, change, pause, resume, run a check now, delete, rotate a heartbeat's secret URL) |
+| Monitoring | `monitors` | `read` (credentials, header values and request bodies hidden), `edit` (add, change, pause, resume, run a check now, delete, rotate a heartbeat's secret URL) |
 | | `uptime` | `read` (overview, uptime, check history) |
 | | `categories` | `read`, `edit` |
 | Incidents and maintenance | `incidents` | `read` (including CSV and JSON export), `edit` (updates and notes) |
@@ -29,11 +29,11 @@ On the **Developers** page each resource is a row with a Read and an Edit checkb
 | | `push` | `read`, `edit` (including test pushes) |
 | Reports and data | `reports` | `read` |
 | | `diagnostics` | `read` |
-| | `backups` | `read` (full export), `edit` (import) |
-| | `site` | `read` (landing page click counts and the waitlist) |
+| | `backups` | `read` (full export), `edit` (import; what the backup holds also needs `edit` of `monitors`, `maintenance` and `incidents`) |
+| | `site` | `read` (landing page click counts) |
 | Account | `settings` | `read`, `edit` |
 | | `encryption` | `read` (key status), `edit` (re-encrypt) |
-| | `security` | `read` (sessions, passkeys, support access), `edit` |
+| | `security` | `read` (sessions, passkeys), `edit` |
 
 `admin` (Full access on the page) is everything, including anything added later.
 **Bulk select** on the page offers All read, All read and edit, Clear all, and starting points (Monitoring sync, Maintenance, Read-only) that only tick boxes you can then change.
@@ -161,7 +161,7 @@ API failures exit with code 1 and print the HTTP status and any validation messa
 | `op categories list` | Monitor categories. |
 | `op pages list` | Status pages and their URLs. |
 | `op pages update <id> ...` | Changes only the flags you pass. |
-| `op maintenance list [--status S]` | Maintenance windows, marked active, upcoming or ended. |
+| `op maintenance list [--status S]` | Maintenance windows, marked active, upcoming or ended, and the time zone a weekly one repeats in. |
 | `op maintenance create ...` | Schedules maintenance; see below. |
 | `op maintenance end <id>` | Ends an active window now. |
 | `op maintenance delete <id> --yes` | Deletes a window, for example one that has not started yet. |
@@ -203,6 +203,9 @@ op monitors update mon_123 --category none        # clear the category
 ```
 
 A flag that belongs to another monitor type, such as `--port` on an HTTP monitor, is an error.
+
+Stored credentials are only ever sent to the site they were given for.
+When `--url` moves an HTTP monitor to another one (scheme, host or port), send its password or token, header values and body again with `--config`, or remove them with `--config '{"auth":{"type":"none"},"headers":[],"body":null}'`; the error names each one that is missing.
 
 ## Status pages and maintenance
 

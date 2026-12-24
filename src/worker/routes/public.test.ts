@@ -48,6 +48,21 @@ function svc(state: PublicServiceState): { state: PublicServiceState } {
   return { state };
 }
 
+describe("computeOverall when monitoring has stopped", () => {
+  const of = (...states: PublicServiceState[]) => computeOverall(states.map((state) => ({ state })), false, true);
+  it("never claims services work, are only slow, or are about to be checked", () => {
+    expect(of("operational")).toBe("delayed");
+    expect(of("operational", "degraded")).toBe("delayed");
+    expect(of("unknown")).toBe("delayed");
+  });
+  it("keeps what is still known: an outage, off-hours, maintenance, an empty page", () => {
+    expect(of("operational", "down")).toBe("partial_outage");
+    expect(of("scheduled_off")).toBe("all_off");
+    expect(of()).toBe("all_off");
+    expect(computeOverall([{ state: "operational" }], true, true)).toBe("maintenance");
+  });
+});
+
 describe("computeOverall", () => {
   it("returns all_off when there are no public services", () => {
     expect(computeOverall([], false)).toBe("all_off");
@@ -368,6 +383,8 @@ interface FakeState {
  * through here and the redaction-scope test would fail (as intended).
  */
 function makeDb(fixture: {
+  /** When the last good run started; just now when left out. */
+  lastRunAt?: number;
   states?: FakeState[];
   incidents?: FakeIncident[];
   summaries?: { bucket_start: number; checks: number; ok_checks: number }[];
@@ -399,6 +416,10 @@ function makeDb(fixture: {
           return { results: rows };
         }
         return { results: [] };
+      },
+      // Only isMonitoringDelayed (lib/lease.ts) reads one row: a run just now.
+      async first() {
+        return { last_run: fixture.lastRunAt ?? Date.now(), oldest_monitor: 1 };
       },
     };
     return api;

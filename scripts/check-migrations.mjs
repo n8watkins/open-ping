@@ -1,5 +1,5 @@
-// Migrations must be additive (RELEASING.md, "Database migrations"): during a
-// Hosted rollout, and after a rollback, an older OpenPing keeps running on a
+// Migrations must be additive (RELEASING.md, "Database migrations"): during
+// an update, and after a rollback, an older OpenPing keeps running on a
 // newer schema, so a migration may add tables, columns, indexes and triggers
 // but never remove or rename anything, or add a column older code can't insert
 // without. scripts/check-migrations.test.mjs runs this over migrations/.

@@ -1,8 +1,8 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { AppEnv, Env } from "../types";
 import { requireAuth } from "../middleware/auth";
-import { createMonitorSchema, intervalSecondsOf, type CertConfig, type CreateMonitorInput } from "../../shared/schemas";
+import { createMonitorSchema, type CertConfig, type CreateMonitorInput } from "../../shared/schemas";
 import {
   createMonitor,
   deleteMonitor,
@@ -24,28 +24,28 @@ import {
   computeUptimeWindows,
   UPTIME_WINDOWS,
 } from "../history/metrics";
-import { redactConfig } from "../lib/secret-config";
+import {
+  keepStoredSecrets,
+  redactConfig,
+  redactConfigForToken,
+  type KeepSecretsOptions,
+} from "../lib/secret-config";
+import { sameOrigin } from "../../shared/origin";
 import { downtimeBreakdown, loadRangeHistory } from "../history/range";
 import { loggedChecks, mergeChecks, type ListedCheck } from "../history/check-log";
 import { bucketStart, sampleHorizon } from "../history/rollups";
 import { parseTimeRange, type MonitorHistoryResponse } from "../../shared/time-range";
 import { computeListStats } from "../history/list-stats";
 import type { MonitorRecord } from "../db/monitors";
-import {
-  hostedPlan,
-  fastMonitorLimit,
-  intervalLimit,
-  monitorLimit,
-  ignoreIntervalWithoutPlan,
-  withCheckInterval,
-  type HostedPlan,
-  type PlanLimitRefusal,
-} from "../lib/plan-limits";
-import { cadenceFor, withInterval, withIntervals } from "../lib/monitor-intervals";
+import { runCapacity, withInterval, withIntervals } from "../lib/monitor-intervals";
 import { getIcon, getIconRow, iconAtFor, refreshStaleIcons } from "../lib/favicon";
 import { checkerUserAgent } from "../lib/user-agent";
 
-/** Strip secret config fields and ingestion credentials from normal responses. */
+/**
+ * A monitor as the owner's browser sees it: secret config fields and ingestion
+ * credentials blanked. Custom header values and the request body stay, because
+ * the editor shows them.
+ */
 export function redactMonitor(m: MonitorRecord): MonitorRecord {
   return {
     ...m,
@@ -56,12 +56,28 @@ export function redactMonitor(m: MonitorRecord): MonitorRecord {
   };
 }
 
-/** Include a new heartbeat token only in the monitor creation response. */
-export function presentCreatedMonitor(m: MonitorRecord): MonitorRecord {
-  const redacted = redactMonitor(m);
+/** A monitor as an API token or MCP client sees it: header values and the request body go too. */
+export function redactMonitorForToken(m: MonitorRecord): MonitorRecord {
+  return {
+    ...m,
+    heartbeatToken: null,
+    config: redactConfigForToken(m.config as Record<string, unknown>) as MonitorRecord["config"],
+  };
+}
+
+/** A monitor as whoever made this request may see it. */
+function presentTo(c: Context<AppEnv>, m: MonitorRecord): MonitorRecord {
+  return c.get("token") ? redactMonitorForToken(m) : redactMonitor(m);
+}
+
+/** Add a new heartbeat's ingestion token to the presented monitor: the creation response only. */
+export function presentCreatedMonitor(
+  m: MonitorRecord,
+  presented: MonitorRecord = redactMonitor(m),
+): MonitorRecord {
   return m.type === "heartbeat"
-    ? { ...redacted, heartbeatToken: m.heartbeatToken }
-    : redacted;
+    ? { ...presented, heartbeatToken: m.heartbeatToken }
+    : presented;
 }
 
 
@@ -78,6 +94,7 @@ export const monitorPatchSchema = z
     name: z.unknown().optional(),
     enabled: z.unknown().optional(),
     confirmFailures: z.unknown().optional(),
+    /** Accepted and ignored: every polled monitor is checked on each 12-minute run. */
     intervalSeconds: z.unknown().optional(),
     schedule: z.unknown().optional(),
     config: z.record(z.string(), z.unknown()).optional(),
@@ -91,9 +108,9 @@ export type MonitorPatch = z.infer<typeof monitorPatchSchema>;
 
 /**
  * PURE. Apply a {@link MonitorPatch} to a stored (decrypted, unredacted)
- * monitor, giving a full create/update body. Secrets never leave the server on
- * this path: the merge starts from the stored config, so a patch that does not
- * mention a credential keeps it.
+ * monitor, giving a full create/update body. The merge starts from the stored
+ * config, so a patch that does not mention a credential keeps it, unless it
+ * moves the monitor to another site ({@link withStoredSecrets}).
  */
 export function mergeMonitorPatch(
   existing: MonitorRecord,
@@ -113,10 +130,6 @@ export function mergeMonitorPatch(
     name: pick(patch.name, existing.name),
     enabled: pick(patch.enabled, existing.enabled),
     confirmFailures: pick(patch.confirmFailures, existing.confirmFailures),
-    // Polled monitors only: a heartbeat's interval is in its config.
-    ...(existing.type !== "heartbeat"
-      ? { intervalSeconds: pick(patch.intervalSeconds, existing.intervalSeconds) }
-      : {}),
     schedule: pick(patch.schedule, existing.schedule),
     notify: pick(patch.notify, existing.notify),
     public: patch.public ? { ...existing.public, ...patch.public } : existing.public,
@@ -172,30 +185,20 @@ export type MonitorWriteResult =
       status: 400 | 404;
       error: "validation" | "not_found" | "type_immutable";
       issues?: z.core.$ZodIssue[];
-    }
-  | PlanLimitRefusal;
+    };
 
-/**
- * Validate and create a monitor (POST /api/monitors and the MCP tool). In
- * hosted mode `plan` is the tenant's, and a monitor over its limits is refused
- * (lib/plan-limits.ts); a plain install passes none.
- */
+/** Validate and create a monitor (POST /api/monitors and the MCP tool). */
 export async function createMonitorFromBody(
   env: Env,
   body: unknown,
-  plan?: HostedPlan,
 ): Promise<MonitorWriteResult> {
-  const parsed = createMonitorSchema.safeParse(ignoreIntervalWithoutPlan(body, plan));
+  const parsed = createMonitorSchema.safeParse(body);
   if (!parsed.success) {
     return { ok: false, status: 400, error: "validation", issues: parsed.error.issues };
   }
   const issues = await writeIssues(env, parsed.data);
   if (issues.length) return { ok: false, status: 400, error: "validation", issues };
-  const input = withCheckInterval(parsed.data, plan);
-  const refused =
-    intervalLimit(plan, input) ?? (await monitorLimit(env, plan)) ?? (await fastMonitorLimit(env, plan, input));
-  if (refused) return refused;
-  return { ok: true, monitor: await createMonitor(env, input) };
+  return { ok: true, monitor: await createMonitor(env, parsed.data) };
 }
 
 /**
@@ -207,9 +210,8 @@ export async function createMonitorAndCheck(
   env: Env,
   body: unknown,
   waitUntil: ((p: Promise<unknown>) => void) | undefined,
-  plan?: HostedPlan,
 ): Promise<MonitorWriteResult & { firstCheck?: FirstCheckResult }> {
-  const r = await createMonitorFromBody(env, body, plan);
+  const r = await createMonitorFromBody(env, body);
   if (!r.ok) return r;
   return { ...r, firstCheck: await firstCheckWithin(env, r.monitor, waitUntil) };
 }
@@ -227,14 +229,39 @@ export function requestWaitUntil(c: {
   }
 }
 
+/** What a monitor edit needs to know about whoever sent it. */
+export interface MonitorEditOptions {
+  /** An API token or MCP client: it is never shown header values, so a blank one it sends is unchanged. */
+  viaToken?: boolean;
+}
+
 /**
- * An edit is held to the plan's interval and fast monitor allowance only when
- * it changes the interval, so a monitor kept from a bigger plan can still be
- * renamed or retargeted.
+ * Fill in the credentials an edit left unchanged. They were given for the site
+ * the monitor points at now, so an edit that also moves it to another one
+ * (scheme, host or port) is refused until each is sent again or removed:
+ * nobody can read a stored password, token, header value or request body by
+ * pointing the monitor at a server of their own.
  */
-async function intervalChangeLimit(env: Env, plan: HostedPlan | undefined, existing: MonitorRecord, input: CreateMonitorInput) {
-  if (intervalSecondsOf(input) === existing.intervalSeconds) return null;
-  return intervalLimit(plan, input) ?? (await fastMonitorLimit(env, plan, input, existing));
+function withStoredSecrets(
+  existing: MonitorRecord,
+  input: CreateMonitorInput,
+  opts: KeepSecretsOptions,
+): { ok: true; input: CreateMonitorInput } | Extract<MonitorWriteResult, { ok: false }> {
+  const stored = existing.config as Record<string, unknown>;
+  const { config, kept } = keepStoredSecrets(input.config as Record<string, unknown>, stored, opts);
+  if (input.type === "http" && kept.length > 0 && !sameOrigin(stored.url, config.url)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "validation",
+      issues: kept.map(({ path, label }) => ({
+        code: "custom" as const,
+        path: ["config", ...path],
+        message: `The monitor now points at another site, and the saved ${label} is not sent there. Enter it again, or remove it.`,
+      })),
+    };
+  }
+  return { ok: true, input: { ...input, config } as CreateMonitorInput };
 }
 
 /** Validate and fully replace a monitor (PUT /api/monitors/:id). */
@@ -242,9 +269,9 @@ export async function replaceMonitor(
   env: Env,
   id: string,
   body: unknown,
-  plan?: HostedPlan,
+  { viaToken }: MonitorEditOptions = {},
 ): Promise<MonitorWriteResult> {
-  const parsed = createMonitorSchema.safeParse(ignoreIntervalWithoutPlan(body, plan));
+  const parsed = createMonitorSchema.safeParse(body);
   if (!parsed.success) {
     return { ok: false, status: 400, error: "validation", issues: parsed.error.issues };
   }
@@ -255,10 +282,13 @@ export async function replaceMonitor(
   }
   const issues = await writeIssues(env, parsed.data, existing);
   if (issues.length) return { ok: false, status: 400, error: "validation", issues };
-  const input = withCheckInterval(parsed.data, plan, existing);
-  const refused = await intervalChangeLimit(env, plan, existing, input);
-  if (refused) return refused;
-  const monitor = await updateMonitor(env, id, input);
+  const merged = withStoredSecrets(existing, parsed.data, {
+    // Not part of the config schema, which drops it: only the raw body has it.
+    bodyUnchanged: (body as { config?: { bodySet?: unknown } }).config?.bodySet === true,
+    blankHeaderIsUnchanged: viaToken,
+  });
+  if (!merged.ok) return merged;
+  const monitor = await updateMonitor(env, id, merged.input);
   if (!monitor) return { ok: false, status: 404, error: "not_found" };
   return { ok: true, monitor };
 }
@@ -268,9 +298,9 @@ export async function patchMonitor(
   env: Env,
   id: string,
   body: unknown,
-  plan?: HostedPlan,
+  { viaToken }: MonitorEditOptions = {},
 ): Promise<MonitorWriteResult> {
-  const patch = monitorPatchSchema.safeParse(ignoreIntervalWithoutPlan(body, plan));
+  const patch = monitorPatchSchema.safeParse(body);
   if (!patch.success) {
     return { ok: false, status: 400, error: "validation", issues: patch.error.issues };
   }
@@ -285,10 +315,12 @@ export async function patchMonitor(
   }
   const issues = await writeIssues(env, parsed.data, existing);
   if (issues.length) return { ok: false, status: 400, error: "validation", issues };
-  const input = withCheckInterval(parsed.data, plan, existing);
-  const refused = await intervalChangeLimit(env, plan, existing, input);
-  if (refused) return refused;
-  const monitor = await updateMonitor(env, id, input);
+  const merged = withStoredSecrets(existing, parsed.data, {
+    sent: new Set(Object.keys(patch.data.config ?? {})),
+    blankHeaderIsUnchanged: viaToken,
+  });
+  if (!merged.ok) return merged;
+  const monitor = await updateMonitor(env, id, merged.input);
   if (!monitor) return { ok: false, status: 404, error: "not_found" };
   return { ok: true, monitor };
 }
@@ -334,9 +366,8 @@ export async function listMonitorUptime(env: Env, now: number = Date.now()) {
   };
 }
 
-/** Map a failed write to the JSON error body the REST API has always used (402: the plan limit body). */
+/** Map a failed write to the JSON error body the REST API has always used. */
 function writeError(r: Extract<MonitorWriteResult, { ok: false }>) {
-  if (r.error === "plan_limit") return r.body;
   return r.issues ? { error: r.error, issues: r.issues } : { error: r.error };
 }
 
@@ -345,8 +376,9 @@ function writeError(r: Extract<MonitorWriteResult, { ok: false }>) {
  * authenticated session; the auth middleware also enforces CSRF on mutations.
  *
  * Secret config fields (auth password/token, heartbeat secret) are blanked in
- * every response via `redactMonitor`; the editor resubmits the blanked value and
- * `db/monitors.updateMonitor` merges the stored secret back in (`mergeSecrets`).
+ * every response, and an API token does not get custom header values or the
+ * request body either ({@link presentTo}). A client sends the blanks back and
+ * {@link withStoredSecrets} puts the stored values in again.
  */
 export const monitors = new Hono<AppEnv>();
 
@@ -356,7 +388,7 @@ monitors.use("*", requireAuth);
 // response time and the latest incident, for the Monitors list (two more reads).
 monitors.get("/", async (c) => {
   const list = await listMonitors(c.env);
-  const body = { monitors: withIntervals(list.map(redactMonitor), cadenceFor(hostedPlan(c))) };
+  const body = { monitors: withIntervals(list.map((m) => presentTo(c, m)), runCapacity(c.env)) };
   if (c.req.query("include") !== "stats") return c.json(body);
   const stats = await computeListStats(c.env, list.map((m) => m.id));
   return c.json({ ...body, stats });
@@ -364,10 +396,17 @@ monitors.get("/", async (c) => {
 
 monitors.post("/", async (c) => {
   const body = await c.req.json().catch(() => undefined);
-  const r = await createMonitorAndCheck(c.env, body, requestWaitUntil(c), hostedPlan(c));
+  const r = await createMonitorAndCheck(c.env, body, requestWaitUntil(c));
   if (!r.ok) return c.json(writeError(r), r.status);
-  const monitor = await withInterval(c.env, hostedPlan(c), presentCreatedMonitor(r.monitor));
+  const monitor = await withInterval(
+    c.env,
+    presentCreatedMonitor(r.monitor, presentTo(c, r.monitor)),
+  );
   return c.json({ monitor, firstCheck: r.firstCheck }, 201);
+});
+
+const editOptions = (c: Context<AppEnv>): MonitorEditOptions => ({
+  viaToken: Boolean(c.get("token")),
 });
 
 /** After an edit: fetch the icon again if the monitor's address moved to another site. */
@@ -394,7 +433,7 @@ monitors.get("/uptime", async (c) => c.json(await listMonitorUptime(c.env)));
 monitors.get("/:id", async (c) => {
   const monitor = await getMonitor(c.env, c.req.param("id"));
   if (!monitor) return c.json({ error: "not_found" }, 404);
-  return c.json({ monitor: await withInterval(c.env, hostedPlan(c), redactMonitor(monitor)) });
+  return c.json({ monitor: await withInterval(c.env, presentTo(c, monitor)) });
 });
 
 /** Rich detail: monitor + current state + uptime windows + latency + incidents. */
@@ -505,7 +544,7 @@ monitors.get("/:id/detail", async (c) => {
 
   return c.json({
     iconAt: iconAtFor(monitor, iconRow),
-    monitor: await withInterval(c.env, hostedPlan(c), redactMonitor(monitor)),
+    monitor: await withInterval(c.env, presentTo(c, monitor)),
     state: stateRow ? state : null,
     // A certificate monitor's last read, for the Certificate panel (SANs and
     // all, which the samples leave out); null before the first read.
@@ -561,19 +600,19 @@ monitors.get("/:id/history", async (c) => {
 
 monitors.put("/:id", async (c) => {
   const body = await c.req.json().catch(() => undefined);
-  const r = await replaceMonitor(c.env, c.req.param("id"), body, hostedPlan(c));
+  const r = await replaceMonitor(c.env, c.req.param("id"), body, editOptions(c));
   if (!r.ok) return c.json(writeError(r), r.status);
   await refreshIconIfMoved(c, r.monitor);
-  return c.json({ monitor: await withInterval(c.env, hostedPlan(c), redactMonitor(r.monitor)) });
+  return c.json({ monitor: await withInterval(c.env, presentTo(c, r.monitor)) });
 });
 
 /** Partial update: see {@link monitorPatchSchema}. */
 monitors.patch("/:id", async (c) => {
   const body = await c.req.json().catch(() => undefined);
-  const r = await patchMonitor(c.env, c.req.param("id"), body, hostedPlan(c));
+  const r = await patchMonitor(c.env, c.req.param("id"), body, editOptions(c));
   if (!r.ok) return c.json(writeError(r), r.status);
   await refreshIconIfMoved(c, r.monitor);
-  return c.json({ monitor: await withInterval(c.env, hostedPlan(c), redactMonitor(r.monitor)) });
+  return c.json({ monitor: await withInterval(c.env, presentTo(c, r.monitor)) });
 });
 
 monitors.delete("/:id", async (c) => {
@@ -587,13 +626,13 @@ monitors.delete("/:id", async (c) => {
 monitors.post("/:id/pause", async (c) => {
   const monitor = await setPaused(c.env, c.req.param("id"), true);
   if (!monitor) return c.json({ error: "not_found" }, 404);
-  return c.json({ monitor: await withInterval(c.env, hostedPlan(c), redactMonitor(monitor)) });
+  return c.json({ monitor: await withInterval(c.env, presentTo(c, monitor)) });
 });
 
 monitors.post("/:id/resume", async (c) => {
   const monitor = await setPaused(c.env, c.req.param("id"), false);
   if (!monitor) return c.json({ error: "not_found" }, 404);
-  return c.json({ monitor: await withInterval(c.env, hostedPlan(c), redactMonitor(monitor)) });
+  return c.json({ monitor: await withInterval(c.env, presentTo(c, monitor)) });
 });
 
 monitors.post("/:id/rotate-heartbeat-token", async (c) => {

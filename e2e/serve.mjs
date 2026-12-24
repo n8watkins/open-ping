@@ -6,7 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { E2E_CSRF, E2E_PORT, E2E_SESSION_TOKEN, E2E_SERVER_LOG, TURNSTILE_TEST_SECRET, TURNSTILE_TEST_SITE_KEY } from "./env.mjs";
+import { E2E_CSRF, E2E_PORT, E2E_SESSION_TOKEN, E2E_SERVER_LOG } from "./env.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const state = path.join(root, "e2e", ".state");
@@ -15,21 +15,17 @@ const wrangler = path.join(root, "node_modules", ".bin", "wrangler");
 
 rmSync(state, { recursive: true, force: true });
 mkdirSync(state, { recursive: true });
-// Throwaway secrets for this run only. The install plays the canonical one: its landing page
-// with the Hosted waitlist on, Turnstile on with Cloudflare's always-pass test keys, and email
-// through the EMAIL binding, which wrangler dev keeps as .eml files (e2e/waitlist.spec.ts reads them).
+// Throwaway secrets for this run only. The install plays the canonical one, with its landing
+// page, and email through the EMAIL binding, which wrangler dev keeps as .eml files.
 const vars = path.join(state, "e2e.vars");
 writeFileSync(
   vars,
   [
     `MASTER_KEY=${randomBytes(32).toString("base64")}`,
     `SETUP_TOKEN=${randomBytes(24).toString("base64url")}`,
-    "WAITLIST_ENABLED=true",
     "HOME_PAGE=landing",
     "EMAIL_TRANSPORT=cloudflare",
     "DEFAULT_EMAIL_FROM=OpenPing <openping@example.com>",
-    `TURNSTILE_SITE_KEY=${TURNSTILE_TEST_SITE_KEY}`,
-    `TURNSTILE_SECRET_KEY=${TURNSTILE_TEST_SECRET}`,
     "",
   ].join("\n"),
 );

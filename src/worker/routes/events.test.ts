@@ -98,14 +98,14 @@ describe("the event counter", () => {
     } as unknown as RateLimit;
     const res = await post(
       { HOME_PAGE: "landing", DB: recordingDb(calls), EVENT_LIMITER: limiter },
-      JSON.stringify({ name: "pricing_view" }),
+      JSON.stringify({ name: "install_view" }),
       { origin: "https://openping.test", "cf-connecting-ip": "203.0.113.9" },
     );
     expect(res.status).toBe(204);
     expect(limitedKey).toBe("203.0.113.9");
     expect(calls).toHaveLength(1);
     expect(calls[0]!.sql).toMatch(/ON CONFLICT\(day, name\) DO UPDATE SET count = count \+ 1 WHERE count < \?/);
-    expect(calls[0]!.args).toEqual([dayKey(Date.now()), "pricing_view", DAILY_CAP]);
+    expect(calls[0]!.args).toEqual([dayKey(Date.now()), "install_view", DAILY_CAP]);
     expect(JSON.stringify(calls[0]!.args)).not.toContain("203.0.113.9");
   });
 });

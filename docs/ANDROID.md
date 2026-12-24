@@ -1,6 +1,6 @@
 # OpenPing for Android
 
-The OpenPing Android app opens your OpenPing, wherever it runs: OpenPing Hosted or your own install on any domain.
+The OpenPing Android app opens your OpenPing, on any domain.
 It remembers several installs and switches between them, signs in through the phone's browser, and shows alerts as Android notifications.
 It is stage M2 of [the mobile plan](./MOBILE_PLAN.md).
 
@@ -26,7 +26,8 @@ The code is in [`apps/android`](../apps/android), with its own `package.json`; t
 
 ### Installs
 
-- The first launch asks "Where is your OpenPing?": **OpenPing Hosted** (type your OpenPing's name) or **My own install** (type its address).
+- The first launch asks "Where is your OpenPing?": choose **My own install** and type its address.
+  The screen also lists "OpenPing Hosted" as "Opening soon"; there is no such service, and the choice does nothing.
 - Before adding an address, the app asks its public `/api/auth/status` and explains what is wrong when it isn't an OpenPing, has no valid certificate, forwards somewhere else, or is too old for the app (it doesn't report `appSignIn`).
 - The app opens the install used last on launch.
   Switch OpenPing is in the web app's menu (sidebar, More menu and Settings > General), on the app icon's long-press menu, and on the back button at an install's first page when there are several.
@@ -56,8 +57,8 @@ So the app signs in the way [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252) a
 
 1. The app makes a random verifier and opens `https://<install>/auth/app/start?challenge=<S256 of the verifier>&state=<random>` in a Custom Tab.
    Only a request the browser started itself is taken (`Sec-Fetch-Site: none`, as from an app); a link or form on any web page gets "Start signing in from the app".
-   The pending sign-in is a `__Host-` cookie, so no sibling subdomain (another Hosted customer) can plant one.
-2. The person signs in there with whatever the install offers: a passkey (always with user verification), GitHub (asked to pick the account, `prompt=select_account`), an email link, or the OpenPing Hosted platform (asked to sign in again, `reauth=1`).
+   The pending sign-in is a `__Host-` cookie, so no sibling subdomain can plant one.
+2. The person signs in there with whatever the install offers: a passkey (always with user verification), GitHub (asked to pick the account, `prompt=select_account`), or an email link.
    This is always a fresh sign-in, even when the browser is signed in already: `/finish` takes only a session made after step 1.
 3. `/auth/app/finish` shows "Open the OpenPing app"; the code works once, for 2 minutes.
    The button is always an Android intent URL restricted to the app's package:
@@ -75,7 +76,6 @@ So the app signs in the way [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252) a
 
 A code caught by another app is useless without the verifier, which never leaves the OpenPing app.
 If the browser was signed in only for the app, that browser session ends at step 3.
-A Hosted support session can't be moved to the app.
 The server side is [`src/worker/routes/app-signin.ts`](../src/worker/routes/app-signin.ts); the app side is `AppSignIn.java`.
 
 This needs nothing on the install, so it works for every self-hosted install on any domain: the intent names the app by its package, not by a domain, so there is no `assetlinks.json` to serve and no App Link to verify.
@@ -83,7 +83,7 @@ Verified App Links were considered and left out: an app can only verify the doma
 
 The intent link needs no new app build: the app has always taken `dev.n8builds.openping:/signed-in` from the browser, and that is the URI the intent delivers, so a debug APK installed before this change signs in the same way.
 
-`/finish` doesn't refuse a cross-site or same-site `Sec-Fetch-Site`: the browser reports the whole redirect chain, so GitHub's sign-in (through github.com) reaches `/finish` cross-site and the Hosted hand-off (through the platform's `app.` address) same-site, and refusing them would refuse real sign-ins.
+`/finish` doesn't refuse a cross-site or same-site `Sec-Fetch-Site`: the browser reports the whole redirect chain, so GitHub's sign-in (through github.com) reaches `/finish` cross-site, and refusing it would refuse real sign-ins.
 What keeps another site from using `/finish` is the `__Host-` pending cookie that only `/start`, opened by the app itself, sets.
 
 **Checking it on a phone.**
@@ -127,8 +127,8 @@ An install without it is unchanged; the app says "This OpenPing can't send notif
 
 **Which installs can send to the store app, and what the shared key means.**
 An FCM token belongs to the Firebase project the app was built with, and only that project's service account can send to it.
-So a store build reaches installs that hold the owner's Firebase key: the owner's own install, and OpenPing Hosted.
-Another self-hosted install can't send to the store app without that key, and the owner shouldn't hand it out: it can send a notification to every phone with the app, for any install, so it lives only as a secret on the owner's install and the Hosted platform.
+So a store build reaches installs that hold the owner's Firebase key: today, only the owner's own install.
+Another self-hosted install can't send to the store app without that key, and the owner shouldn't hand it out: it can send a notification to every phone with the app, for any install, so it lives only as a secret on the owner's install.
 The app shows a notification only for an install the phone has added and only with a link on that install, which limits what a leaked key could do to misleading notification text.
 Two ways forward, both later:
 
@@ -147,7 +147,7 @@ What the design protects against is above; this is what remains, and why it is a
   A store build is signed by Google Play's app signing key, and a debug APK by its run's throwaway key, so Android refuses to install one over the other.
 - **An attacker's app running the whole sign-in in its own web view**, instead of a Custom Tab.
   It doesn't need the code at all: whatever the person signs in to inside that app's web view, the app can read.
-  What stands in its way: a passkey works in a web view only for an app the install's `assetlinks.json` names, so it fails there; an email link opens in the phone's mail app and browser, not in the attacker's web view, so its pending sign-in never finishes; GitHub (and a Hosted sign-in code) would need the person to type their credentials into the attacker's app, as with any phishing app.
+  What stands in its way: a passkey works in a web view only for an app the install's `assetlinks.json` names, so it fails there; an email link opens in the phone's mail app and browser, not in the attacker's web view, so its pending sign-in never finishes; GitHub would need the person to type their credentials into the attacker's app, as with any phishing app.
   Then the fresh sign-in, the "The OpenPing app signed in" email and the session list in Settings.
 - **Another app claiming the scheme** no longer gets a code: the finish page only hands out the intent for the app's package, never the plain scheme link, which any app could claim (RFC 8252 accepts that risk; this design doesn't need to).
 - **A forged callback** sent to the app by another app or a web page (the app's activity is exported) is ignored: the app takes only the state and the install it saved when it started the sign-in, and a code is useless without the verifier.
@@ -175,8 +175,7 @@ cd android
 ```
 
 - `npx vite` in `apps/android` previews the app's screens in a desktop browser, with a stand-in for the native side (`src/shell-web.ts`); `?demo=1` starts with two installs.
-- `VITE_HOSTED_DOMAIN=<domain>` at build time turns on the OpenPing Hosted choice for `<name>.<domain>` addresses.
-  Empty (today), it says "Opening soon".
+- Leave `VITE_HOSTED_DOMAIN` unset: it is left over from a hosted service that was dropped.
 - `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID`, `FIREBASE_API_KEY` and `FIREBASE_SENDER_ID` (environment or `-P` gradle properties) turn on push.
   They are the values of the Firebase console's Android app (in `google-services.json`, which is never committed); without them the app builds with notifications off.
 - The version is `apps/android/package.json`'s; the Play version code comes from it (1.2.3 is 10203).
@@ -235,9 +234,8 @@ They are also in [DEFERRED_INPUTS.md](./DEFERRED_INPUTS.md).
 4. **Store listing**: name ("OpenPing"), short and full description, the icon (512 px, `public/icon-512.png`), a feature graphic (1024x500), at least two phone screenshots, the category (Tools) and a contact email.
 5. **Privacy policy link**: the store requires a public one.
    The app itself collects nothing: what you see is each install's own data, and the only thing it sends anywhere is the FCM token, to the install you turn notifications on for.
-   The draft [Privacy Policy](./legal/PRIVACY.md) (served at `/privacy`, review pending in [DEFERRED_INPUTS.md](./DEFERRED_INPUTS.md)) can gain a short section on the app; fill in Play's Data safety form to match.
+   It still has to be written and put on a public page; fill in Play's Data safety form to match.
 6. **After the first upload**: put the app signing certificate's SHA-256 in `ANDROID_APP_LINKS` on your install if you want passkeys inside the app.
-7. **When Hosted's domain is bought**: build with `VITE_HOSTED_DOMAIN`, and give the Hosted platform the Firebase key so customers' installs can send to the app.
 
 ## Server settings
 
@@ -250,7 +248,7 @@ Migration `0025_session_via.sql` adds `sessions.via` (`app` for the app's sessio
 
 ## Tests
 
-- Worker: `test/integration/app-signin.test.ts` (the browser sign-in end to end, with a Custom Tab and a web view as two cookie jars: a start from a web page refused, a fresh sign-in required even when signed in, a planted cookie ignored, a cross-site exchange refused, the notice email, the session listed and signed out), the Hosted variant in `test/integration/hosted-mode.test.ts` (`reauth=1`, a stale hand-off refused), `test/integration/android-push.test.ts` (registering, an incident reaching the phone, a test send, an uninstalled app, refreshes that keep a phone off or removed, a rotated token, the cap of 20, removal by the app) and `src/worker/notifications/push/fcm.test.ts`, all against a fake FCM and token endpoint (`test/support/fake-fcm.ts`) that checks the JWT's signature and claims.
+- Worker: `test/integration/app-signin.test.ts` (the browser sign-in end to end, with a Custom Tab and a web view as two cookie jars: a start from a web page refused, a fresh sign-in required even when signed in, a planted cookie ignored, a cross-site exchange refused, the notice email, the session listed and signed out), `test/integration/android-push.test.ts` (registering, an incident reaching the phone, a test send, an uninstalled app, refreshes that keep a phone off or removed, a rotated token, the cap of 20, removal by the app) and `src/worker/notifications/push/fcm.test.ts`, all against a fake FCM and token endpoint (`test/support/fake-fcm.ts`) that checks the JWT's signature and claims.
   No test calls Google.
 - The intent link: `src/shared/native-app.test.ts` (built so Android's `Intent.parseUri` gives back exactly the callback, only for the app's package, with the fallback page) and `test/integration/app-signin.test.ts` (the finish page's intent for every browser, including ones without "Chrome", "Firefox" or "Android" in their user agent, never the plain link; the fallback page with no code). On a phone: the device check list under Signing in.
 - App: Vitest for the screens' address and route logic, JUnit for `Origins`, `NavigationPolicy`, `Pkce` and `SignInCallback` (the callback the intent delivers, and the shapes it refuses), in CI.

@@ -13,7 +13,6 @@ import {
   XCircle,
 } from "lucide-react";
 import { useFetch } from "../lib/useFetch";
-import { usePlan } from "../lib/plan-limits";
 import { attentionDetail, degradedTitle } from "../lib/attention";
 import { monitorTypeLabel, type MonitorSummary, type OverviewResponse } from "../lib/types";
 import { useTimeRange } from "../lib/time-range";
@@ -75,7 +74,7 @@ const ATTENTION_RANK: Partial<Record<MonitorSummary["state"], number>> = {
 };
 
 /** The one-line verdict at the top, from the same counts as the sidebar. */
-function verdict(counts: OverviewResponse["counts"] | undefined, monitors: MonitorSummary[]) {
+function verdict(counts: OverviewResponse["counts"] | undefined, monitors: MonitorSummary[], delayed = false) {
   const down = (counts?.down ?? 0) + (counts?.suspended ?? 0);
   const degraded = counts?.degraded ?? 0;
   if (down > 0)
@@ -84,6 +83,9 @@ function verdict(counts: OverviewResponse["counts"] | undefined, monitors: Monit
       icon: XCircle,
       title: `${down} monitor${down === 1 ? " is" : "s are"} down`,
     };
+  // Nothing is being checked, so what was last seen can't be called working.
+  if (delayed)
+    return { tone: "degraded" as const, icon: CircleAlert, title: "Scheduled checks have stopped" };
   if (degraded > 0)
     return {
       tone: "degraded" as const,
@@ -136,9 +138,6 @@ export default function Dashboard() {
   const refresh = () => Promise.all([reload(), history.reload()]);
   const { isPending } = useUndo();
   useReloadOnUndoSettled(refresh);
-  // OpenPing Hosted checks each monitor on its own interval; an install of
-  // your own on each 12-minute run.
-  const hosted = usePlan() !== null;
 
   if (loading && !data) return <DashboardSkeleton />;
 
@@ -193,11 +192,7 @@ export default function Dashboard() {
           <EmptyState
             icon={<Activity className="size-6 text-accent" />}
             title="No monitors yet"
-            description={
-              hosted
-                ? "Add a website, API, port, DNS record, domain or cron heartbeat, and OpenPing checks it right away, then as often as you choose."
-                : "Add a website, API, port, DNS record, domain or cron heartbeat, and OpenPing checks it right away, then every 12 minutes."
-            }
+            description="Add a website, API, port, DNS record, domain or cron heartbeat, and OpenPing checks it right away, then every 12 minutes."
             action={
               <Link to="/monitors/new" className={accentButton}>
                 <Plus className="size-4" />
@@ -208,7 +203,7 @@ export default function Dashboard() {
         </div>
       ) : (
         <>
-          <HeroStatus counts={counts} monitors={monitors} />
+          <HeroStatus counts={counts} monitors={monitors} delayed={data?.monitoringDelayed ?? false} />
 
           {(attention.length > 0 || failingChannels.length > 0 || otherOpenIncidents > 0) && (
             <NeedsAttention
@@ -232,7 +227,7 @@ export default function Dashboard() {
                 Manage <ArrowRight className="size-3.5" />
               </Link>
             </div>
-            <div className="stagger grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="stagger grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {monitors.map((m) => (
                 <MonitorCard
                   key={m.id}
@@ -270,11 +265,13 @@ export default function Dashboard() {
 function HeroStatus({
   counts,
   monitors,
+  delayed,
 }: {
   counts: OverviewResponse["counts"] | undefined;
   monitors: MonitorSummary[];
+  delayed: boolean;
 }) {
-  const v = verdict(counts, monitors);
+  const v = verdict(counts, monitors, delayed);
   const lastChecked = monitors.reduce<number | null>(
     (max, m) => (m.lastCheckedAt != null && (max == null || m.lastCheckedAt > max) ? m.lastCheckedAt : max),
     null,
@@ -326,6 +323,15 @@ function HeroStatus({
               ))}
             {lastChecked != null && <li className="text-ink-faint">Last check {formatRelativeTime(lastChecked)}</li>}
           </ul>
+          {delayed && (
+            <p className="mt-2 text-sm text-ink-muted">
+              No scheduled run has finished well for over 40 minutes, so what you see here may be out of date and no
+              alerts are going out.{" "}
+              <Link to="/settings/system" className="text-accent underline hover:text-accent-hover">
+                See recent runs
+              </Link>
+            </p>
+          )}
         </div>
       </div>
     </section>
@@ -841,7 +847,7 @@ function DashboardSkeleton() {
       </div>
       <Skeleton className="mt-6 h-[92px] w-full rounded-card" />
       <Skeleton className="mt-6 h-[380px] w-full rounded-card" />
-      <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {Array.from({ length: 3 }, (_, i) => (
           <Skeleton key={i} className="h-[196px] rounded-card" />
         ))}

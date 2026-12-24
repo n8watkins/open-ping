@@ -1,3 +1,4 @@
+import { isMonitoringDelayed } from "../lib/lease";
 import { Hono } from "hono";
 import type { AppEnv, Env } from "../types";
 import { requireAuth } from "../middleware/auth";
@@ -89,7 +90,7 @@ export function estimateUsage(input: {
   );
 
   // Rows written, index entries included, as D1 bills them (measured in
-  // test/integration/check-write-rows.test.ts and hosted-cadence.test.ts): a
+  // test/integration/check-write-rows.test.ts and cron-cadence.test.ts): a
   // passing check writes 3 (its state and its hour summary); each monitor's
   // hour summary costs 3 more when it starts and 1 when its check log is
   // cleared a day later; and each run's upkeep rewrites each monitor's day and
@@ -228,7 +229,7 @@ export async function buildDiagnostics(env: Env) {
     dbOk = false;
   }
 
-  const [lastSuccessful, lastFailed, recent, counts] = await Promise.all([
+  const [lastSuccessful, lastFailed, recent, counts, monitoringDelayed] = await Promise.all([
     env.DB.prepare(
       `SELECT ${RUN_COLUMNS} FROM scheduler_runs WHERE ok = 1 ORDER BY started_at DESC LIMIT 1`,
     ).first<SchedulerRunRow>(),
@@ -239,6 +240,7 @@ export async function buildDiagnostics(env: Env) {
       `SELECT ${RUN_COLUMNS} FROM scheduler_runs ORDER BY started_at DESC LIMIT 20`,
     ).all<SchedulerRunRow>(),
     gatherCounts(env),
+    isMonitoringDelayed(env, Date.now()),
   ]);
 
   return {
@@ -247,6 +249,7 @@ export async function buildDiagnostics(env: Env) {
     lastSuccessfulRun: lastSuccessful ? mapRun(lastSuccessful) : null,
     lastFailedRun: lastFailed ? mapRun(lastFailed) : null,
     recentRuns: (recent.results ?? []).map(mapRun),
+    monitoringDelayed,
     counts,
   };
 }

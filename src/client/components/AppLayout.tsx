@@ -42,6 +42,8 @@ const STATUS_PILL = {
   degraded: { dot: "bg-degraded", text: "text-degraded", label: "Degraded" },
   down: { dot: "bg-down", text: "text-down", label: "Down" },
   suspended: { dot: "bg-suspended", text: "text-suspended", label: "Suspended" },
+  // Scheduled checks stopped: the last results can't be called operational.
+  delayed: { dot: "bg-degraded", text: "text-degraded", label: "Checks delayed" },
   // Offline: what's on screen is saved or stale, so no live status is claimed.
   offline: { dot: "bg-ink-faint", text: "text-ink-muted", label: "Offline" },
 } as const;
@@ -54,23 +56,25 @@ const PULSING: ReadonlySet<(typeof STATUS_PILL)[keyof typeof STATUS_PILL]> = new
 ]);
 
 /** The sidebar's one-line summary: what's wrong, or that all is well. */
-function statusSummary(counts: OverviewResponse["counts"] | undefined): string {
+function statusSummary(counts: OverviewResponse["counts"] | undefined, delayed = false): string {
   if (!counts) return "Checking";
   const parts: string[] = [];
   if (counts.down) parts.push(`${counts.down} down`);
   if (counts.suspended) parts.push(`${counts.suspended} suspended`);
   if (counts.degraded) parts.push(`${counts.degraded} degraded`);
   if (parts.length === 0 && counts.openIncidents) parts.push(`${counts.openIncidents} open incident${counts.openIncidents === 1 ? "" : "s"}`);
-  return parts.length ? parts.join(", ") : "All systems operational";
+  if (parts.length) return parts.join(", ");
+  return delayed ? "Scheduled checks have stopped" : "All systems operational";
 }
 
 /** Derive the overall header status from real overview counts. */
-function deriveStatus(counts: OverviewResponse["counts"] | undefined) {
+function deriveStatus(counts: OverviewResponse["counts"] | undefined, delayed = false) {
   if (!counts) return STATUS_PILL.operational;
   if ((counts.down ?? 0) > 0) return STATUS_PILL.down;
   // `suspended` is a down-family outage but shown distinctly; it ranks below a
   // hard `down` but above merely-degraded.
   if ((counts.suspended ?? 0) > 0) return STATUS_PILL.suspended;
+  if (delayed) return STATUS_PILL.delayed;
   if ((counts.degraded ?? 0) > 0 || counts.openIncidents > 0) return STATUS_PILL.degraded;
   return STATUS_PILL.operational;
 }
@@ -210,8 +214,8 @@ export function AppLayout() {
   const now = Date.now();
   const banner = offlineBanner({ online: online && !offlineShell, savedAt, now });
   // While the banner shows, the pill and the summary never claim live status.
-  const pill = banner ? STATUS_PILL.offline : deriveStatus(overview?.counts);
-  const summary = banner ? offlineSummary(savedAt, now) : statusSummary(overview?.counts);
+  const pill = banner ? STATUS_PILL.offline : deriveStatus(overview?.counts, overview?.monitoringDelayed);
+  const summary = banner ? offlineSummary(savedAt, now) : statusSummary(overview?.counts, overview?.monitoringDelayed);
 
   return (
     <div className="flex min-h-full">

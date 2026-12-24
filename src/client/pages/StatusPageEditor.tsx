@@ -9,9 +9,6 @@ import { ArrowLeft, Loader2, Save } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { useBootstrap } from "../lib/bootstrap";
 import { useFetch } from "../lib/useFetch";
-import { planLimitFromError, statusPageLimitReached, usePlan } from "../lib/plan-limits";
-import { PlanLimitNotice } from "../components/PlanLimitNotice";
-import type { PlanLimitBody } from "../../shared/hosted-contract";
 import { Card } from "../components/ui/Card";
 import { cn } from "../lib/cn";
 import type { Category, StatusPage } from "../lib/types";
@@ -151,12 +148,6 @@ export default function StatusPageEditor() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
-  // Hosted mode: a new page the plan has no room for, known up front
-  // (atLimit) or answered by the server (refused, 402).
-  const plan = usePlan();
-  const { data: existingPages } = useFetch<{ statusPages: unknown[] }>(plan && !isEdit ? "/api/status-pages" : null);
-  const atLimit = existingPages ? statusPageLimitReached(plan, existingPages.statusPages.length) : null;
-  const [refused, setRefused] = useState<PlanLimitBody | null>(null);
 
   // Selection sources (cheap lists; fetched regardless of the current mode so
   // switching modes is instant).
@@ -240,7 +231,6 @@ export default function StatusPageEditor() {
 
     setSaving(true);
     setErrors([]);
-    setRefused(null);
     try {
       await api<{ statusPage: { id: string } }>(
         isEdit ? `/api/status-pages/${id}` : "/api/status-pages",
@@ -252,9 +242,7 @@ export default function StatusPageEditor() {
       );
       navigate("/status-page");
     } catch (err) {
-      const limit = planLimitFromError(err);
-      if (limit) setRefused(limit);
-      else setErrors(errorMessages(err));
+      setErrors(errorMessages(err));
       window.scrollTo({ top: 0, behavior: "smooth" });
     } finally {
       setSaving(false);
@@ -275,7 +263,8 @@ export default function StatusPageEditor() {
   if (loadError) {
     return (
       <div className="mx-auto max-w-3xl">
-        <div className="rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down">
+        <h1 className="mb-3 text-xl font-semibold tracking-tight text-ink">Couldn't load this status page</h1>
+        <div role="alert" className="rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down">
           {loadError}
         </div>
         <Link
@@ -307,21 +296,9 @@ export default function StatusPageEditor() {
     </div>
   );
 
-  // Hosted mode, no room on the plan: say so instead of a form that can't be saved.
-  if (atLimit) {
-    return (
-      <div className="mx-auto max-w-3xl">
-        {header}
-        <PlanLimitNotice limit={atLimit} />
-      </div>
-    );
-  }
-
   return (
     <div className="mx-auto max-w-3xl">
       {header}
-
-      {refused && <PlanLimitNotice limit={refused} className="mb-5" />}
 
       {errors.length > 0 && (
         <div

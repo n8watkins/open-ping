@@ -24,6 +24,7 @@
  */
 
 import { assertSafeUrl } from "../../lib/ssrf";
+import { postAlert, redactUrl, refusal } from "../channels/http";
 
 // ---------------------------------------------------------------------------
 // base64url helpers (no padding) - Uint8Array <-> base64url string.
@@ -79,6 +80,8 @@ export interface SendWebPushResult {
    * caller should prune it rather than retry.
    */
   invalid?: boolean;
+  /** The push service asked to wait this long before trying again (`Retry-After`). */
+  retryAfterMs?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -364,20 +367,8 @@ export async function sendWebPush(opts: {
     "Content-Length": String(body.length),
   };
 
-  let res: Response;
-  try {
-    res = await fetch(subscription.endpoint, {
-      method: "POST",
-      headers,
-      body,
-      // Bound the request so one hung push service can't stall the sequential
-      // outbox drain (and the post-drain rollup/weekly/cleanup). Aborts surface
-      // as a throw, which the catch maps to a retryable network_error.
-      signal: AbortSignal.timeout(10000),
-    });
-  } catch {
-    return { ok: false, error: "network_error" };
-  }
+  const res = await postAlert(subscription.endpoint, headers, body);
+  if (!res) return { ok: false, error: "network_error" };
 
   if (res.status === 200 || res.status === 201 || res.status === 202) {
     return { ok: true, status: res.status };
@@ -387,16 +378,5 @@ export async function sendWebPush(opts: {
   if (res.status === 404 || res.status === 410) {
     return { ok: false, status: res.status, expired: true };
   }
-
-  let detail: string;
-  try {
-    detail = (await res.text()).slice(0, 200);
-  } catch {
-    detail = "";
-  }
-  return {
-    ok: false,
-    status: res.status,
-    error: detail ? `push_error: ${detail}` : "push_error",
-  };
+  return refusal(res, "push_error", (text) => redactUrl(text, subscription.endpoint, "[push endpoint]"));
 }

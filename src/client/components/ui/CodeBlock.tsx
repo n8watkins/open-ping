@@ -30,6 +30,8 @@ export function CodeBlock({
         <CopyButton text={copy ?? code} ariaLabel={label ? `Copy ${label}` : "Copy snippet"} variant="ghost" className="-mr-1.5" />
       </div>
       <pre
+        // Scrolls sideways, so the keyboard must be able to reach it.
+        {...(wrap ? {} : { tabIndex: 0, role: "group", "aria-label": label ?? "Code" })}
         className={cn(
           "px-3 py-2.5 text-[12.5px] leading-relaxed text-ink",
           wrap ? "break-all whitespace-pre-wrap" : "overflow-x-auto",

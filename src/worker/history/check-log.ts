@@ -15,7 +15,7 @@ import type { MonitorState } from "../../shared/states";
  *
  * D1 bills each row written with its index entries: a sample row cost 3 rows
  * written, and its delete a day later another, on every check
- * (docs/HOSTED_PLAN.md, "Cost per customer, measured"). Readers merge the two
+ * (docs/FREE_TIER.md). Readers merge the two
  * sources ({@link mergeChecks}), so every view shows the same checks either
  * way. The upkeep clears an hour's log once the whole hour is past the sample
  * retention (history/rollups.ts), as it deletes old samples.

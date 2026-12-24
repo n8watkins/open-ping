@@ -63,13 +63,10 @@ function minutes(v: number): string {
 export function ReportsCard({
   emailEnabled,
   csrf,
-  hosted = false,
   onSaved,
 }: {
   emailEnabled: boolean;
   csrf: string | undefined;
-  /** On OpenPing Hosted, which sends the email to the account's address. */
-  hosted?: boolean;
   onSaved: () => void;
 }) {
   const months = useMemo(() => recentMonths(), []);
@@ -105,7 +102,7 @@ export function ReportsCard({
     <section id="reports" className="scroll-mt-6">
       <Card className="p-5">
         <CardHeader>
-          <CardTitle>Monthly uptime report</CardTitle>
+          <CardTitle as="h2">Monthly uptime report</CardTitle>
         </CardHeader>
         <p className="-mt-1 mb-4 text-sm text-ink-muted">
           Uptime, downtime, incidents and response time per monitor for a calendar month in the
@@ -210,9 +207,8 @@ export function ReportsCard({
           <span>
             <span className="text-ink">Email me this report every month</span>
             <span className="block text-xs text-ink-faint">
-              Sent on the 1st, from 09:00 in the install&apos;s timezone, to{" "}
-              {hosted ? "your account email" : "the admin email"}. A report that can&apos;t go out
-              then is retried hourly.{hosted ? "" : " Needs email set up."}
+              Sent on the 1st, from 09:00 in the install&apos;s timezone, to
+              the admin email. A report that can&apos;t go out then is retried hourly. Needs email set up.
             </span>
           </span>
           {saving && <Loader2 className="size-4 animate-spin text-ink-faint" />}

@@ -1,3 +1,4 @@
+import { forgetBuiltPages } from "../../src/worker/routes/public";
 import { env, exports } from "cloudflare:workers";
 import { applyD1Migrations } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -20,6 +21,12 @@ const DAY = 24 * HOUR;
 
 const PUBLIC_UPDATE = "Identified a bad deploy & rolling back <now>";
 const PRIVATE_UPDATE = "Private incident update that must never be public";
+
+/** The public page as built now, not the one kept for a few seconds. */
+function freshStatus(): Promise<Response> {
+  forgetBuiltPages(env);
+  return anon("/api/public/status");
+}
 
 function api(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
@@ -106,7 +113,7 @@ beforeAll(async () => {
 
 describe("never-checked services on the public page", () => {
   it("shows no uptime figure and waits for the first checks instead of claiming operational", async () => {
-    const res = await anon("/api/public/status");
+    const res = await freshStatus();
     expect(res.status).toBe(200);
     const body = await res.json<{
       overall: string;
@@ -121,7 +128,7 @@ describe("never-checked services on the public page", () => {
     await env.DB.prepare("UPDATE monitor_state SET state = 'up', state_since = ?, last_checked_at = ? WHERE monitor_id = ?")
       .bind(Date.now(), Date.now(), monA)
       .run();
-    const next = await anon("/api/public/status").then((r) => r.json<{ overall: string }>());
+    const next = await freshStatus().then((r) => r.json<{ overall: string }>());
     expect(next.overall).toBe("operational");
   });
 });
@@ -239,7 +246,7 @@ describe("incident updates, the public page and its feeds", () => {
   });
 
   it("shows only the public incident's updates on the public page", async () => {
-    const res = await anon("/api/public/status");
+    const res = await freshStatus();
     const text = await res.text();
     expect(text).not.toContain(PRIVATE_UPDATE);
     expect(text).not.toContain("internal private note");

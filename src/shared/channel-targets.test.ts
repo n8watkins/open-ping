@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkDiscordWebhookUrl,
   checkSlackWebhookUrl,
   checkTeamsWebhookUrl,
   checkTelegramBotToken,
@@ -52,6 +53,40 @@ describe("checkTeamsWebhookUrl", () => {
     ["http://x.logic.azure.com/workflows/x", "not_https"],
   ])("rejects %s (%s)", (url, reason) => {
     expect(checkTeamsWebhookUrl(url)).toEqual({ ok: false, reason });
+  });
+});
+
+describe("checkDiscordWebhookUrl", () => {
+  it("accepts every form of a Discord webhook URL", () => {
+    for (const url of [
+      `https://discord.com/api/webhooks/347114750880120863/${id()}_-`,
+      `https://discord.com:443/api/v10/webhooks/347114750880120863/${id()}/`,
+      `https://discord.com/api/webhooks/1/${id()}?thread_id=42&wait=true`,
+      `https://discordapp.com/api/webhooks/1/${id()}`,
+      `https://canary.discord.com/api/webhooks/1/${id()}`,
+      `https://ptb.discordapp.com/api/webhooks/1/${id()}`,
+    ]) {
+      expect(checkDiscordWebhookUrl(url), url).toEqual({ ok: true });
+    }
+  });
+
+  it.each([
+    ["http://discord.com/api/webhooks/1/x", "not_https"],
+    ["https://discord.com.evil.example/api/webhooks/1/x", "not_discord_host"],
+    ["https://evil-discord.com/api/webhooks/1/x", "not_discord_host"],
+    ["https://evil.discord.com/api/webhooks/1/x", "not_discord_host"],
+    ["https://evil.example/discord.com/api/webhooks/1/x", "not_discord_host"],
+    ["https://user:pw@discord.com/api/webhooks/1/x", "embedded_credentials"],
+    ["https://discord.com:8443/api/webhooks/1/x", "bad_port"],
+    ["https://discord.com/api/webhooks/1", "not_discord_webhook"],
+    ["https://discord.com/api/webhooks/abc/x", "not_discord_webhook"],
+    // Discord's Slack and GitHub formats: not what OpenPing sends.
+    ["https://discord.com/api/webhooks/1/x/slack", "not_discord_webhook"],
+    ["https://discord.com/channels/1/2", "not_discord_webhook"],
+    ["discord.com/api/webhooks/1/x", "invalid_url"],
+  ])("rejects %s (%s)", (url, reason) => {
+    expect(checkDiscordWebhookUrl(url)).toEqual({ ok: false, reason });
+    expect(targetMessage({ ok: false, reason })).not.toBe(reason);
   });
 });
 

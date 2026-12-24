@@ -32,6 +32,29 @@ const BLOCKED_IPV4_CIDRS: ReadonlyArray<readonly [string, number]> = [
   ["240.0.0.0", 4], // reserved/future use (incl. 255.255.255.255 broadcast)
 ];
 
+/** IPv6 ranges whose addresses stand for an IPv4 one, the 32 bits after the prefix. */
+const IPV4_IN_IPV6: ReadonlyArray<readonly [string, number]> = [
+  ["::", 96], // IPv4-compatible (deprecated); `::` and `::1` are 0.0.0.0 and 0.0.0.1 here
+  ["::ffff:0:0", 96], // IPv4-mapped
+  ["64:ff9b::", 96], // NAT64
+  ["2002::", 16], // 6to4
+];
+
+/**
+ * The only IPv6 range handed out for the public internet. Outside it are the
+ * private (fc00::/7), link-local (fe80::/10), old site-local (fec0::/10),
+ * multicast (ff00::/8), discard (100::/64) and local NAT64 (64:ff9b:1::/48)
+ * ranges, and space nobody has.
+ */
+const PUBLIC_IPV6: readonly [string, number] = ["2000::", 3];
+
+/** IPv6 ranges inside PUBLIC_IPV6 that must never be reached from a check. */
+const BLOCKED_IPV6_CIDRS: ReadonlyArray<readonly [string, number]> = [
+  ["2001::", 23], // IETF protocol assignments (Teredo, benchmarking, ORCHID)
+  ["2001:db8::", 32], // documentation
+  ["3fff::", 20], // documentation
+];
+
 /** Parse a dotted-quad IPv4 string into a uint32, or null if not a valid IPv4. */
 function ipv4ToUint32(host: string): number | null {
   const parts = host.split(".");
@@ -59,81 +82,58 @@ export function isIPv4(host: string): boolean {
   return ipv4ToUint32(host) !== null;
 }
 
-/** True if `host` is an IPv4 literal inside a blocked/private range. */
-export function isBlockedIPv4(host: string): boolean {
-  const ip = ipv4ToUint32(host);
-  if (ip === null) return false;
+function isBlockedUint32(ip: number): boolean {
   return BLOCKED_IPV4_CIDRS.some(([base, bits]) => cidrContains(ip, base, bits));
 }
 
-/**
- * Prefix/string-based IPv6 denylist. Accepts the literal with or without the
- * surrounding `[ ]` and any `%zone` suffix. Covers loopback (::1), unspecified
- * (::), ULA (fc00::/7), link-local (fe80::/10), and IPv4-mapped (::ffff:<v4>)
- * addresses that map onto a blocked IPv4 range.
- */
-export function isBlockedIPv6(host: string): boolean {
-  let h = host.toLowerCase();
-  if (h.startsWith("[") && h.endsWith("]")) h = h.slice(1, -1);
-  const zone = h.indexOf("%");
-  if (zone !== -1) h = h.slice(0, zone);
-  // Every IPv6 literal has a colon and no host name does; without this, names
-  // such as fedoraproject.org, feedly.com or ffmpeg.org matched the prefixes below.
-  if (!h.includes(":")) return false;
-
-  if (h === "::1") return true; // loopback
-  if (h === "::") return true; // unspecified
-  if (h.startsWith("fc") || h.startsWith("fd")) return true; // fc00::/7 ULA
-  if (h.startsWith("ff")) return true; // ff00::/8 multicast
-  if (h.startsWith("2001:db8:")) return true; // documentation prefix
-  if (/^2001:(?:0{1,4}:|:)/.test(h)) return true; // Teredo transition range
-  // fe80::/10 link-local (fe80–febf) plus deprecated fec0::/10 site-local
-  // (fec0–feff); together they fill fe80::/9, none of which is publicly routable.
-  if (/^fe[89a-f]/.test(h)) return true;
-
-  // IPv4-mapped, dotted form: ::ffff:a.b.c.d
-  // (Capture groups are non-null asserted: a successful match guarantees them.)
-  const mappedDotted = h.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (mappedDotted) return isBlockedIPv4(mappedDotted[1]!);
-
-  // IPv4-mapped, hex form (how WHATWG serializes it): ::ffff:wwww:xxxx
-  const mappedHex = h.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (mappedHex) return isBlockedIPv4(hextetsToV4(mappedHex[1]!, mappedHex[2]!));
-
-  // IPv4-compatible (deprecated): ::a.b.c.d / ::wwww:xxxx (high 96 bits zero).
-  // `::` and `::1` are already handled above, so a remaining `::x:y` embeds a v4.
-  const compatDotted = h.match(/^::(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (compatDotted) return isBlockedIPv4(compatDotted[1]!);
-  const compatHex = h.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (compatHex) return isBlockedIPv4(hextetsToV4(compatHex[1]!, compatHex[2]!));
-  // Single-hextet IPv4-compatible tail: `::x` (all high bits zero) embeds only
-  // the low 16 bits, i.e. 0.0.(x>>8).(x&0xff) - always within 0.0.0.0/8 ("this"
-  // network). `::` and `::1` are handled above, so any remaining `::x` is routed
-  // through the IPv4 denylist rather than slipping past as "not an IP literal".
-  const compatSingle = h.match(/^::([0-9a-f]{1,4})$/);
-  if (compatSingle) {
-    const x = parseInt(compatSingle[1]!, 16);
-    return isBlockedIPv4(`0.0.${(x >> 8) & 0xff}.${x & 0xff}`);
-  }
-
-  // 6to4: 2002:<v4>::/16 - the two hextets after `2002:` are the embedded v4.
-  const sixToFour = h.match(/^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})/);
-  if (sixToFour) return isBlockedIPv4(hextetsToV4(sixToFour[1]!, sixToFour[2]!));
-
-  // NAT64 well-known prefix: 64:ff9b::<v4> (dotted or hex tail).
-  const nat64Dotted = h.match(/^64:ff9b::(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (nat64Dotted) return isBlockedIPv4(nat64Dotted[1]!);
-  const nat64Hex = h.match(/^64:ff9b::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (nat64Hex) return isBlockedIPv4(hextetsToV4(nat64Hex[1]!, nat64Hex[2]!));
-
-  return false;
+/** True if `host` is an IPv4 literal inside a blocked/private range. */
+export function isBlockedIPv4(host: string): boolean {
+  const ip = ipv4ToUint32(host);
+  return ip !== null && isBlockedUint32(ip);
 }
 
-/** Convert two IPv6 hextets (hex strings) into a dotted-quad IPv4 literal. */
-function hextetsToV4(hiHex: string, loHex: string): string {
-  const hi = parseInt(hiHex, 16);
-  const lo = parseInt(loHex, 16);
-  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+/**
+ * The 128 bits of an IPv6 literal, or null for anything else. Takes every
+ * spelling (`::1`, `0:0:0:0:0:0:0:1`, `::ffff:127.0.0.1`), with or without the
+ * surrounding `[ ]` and a `%zone`.
+ */
+function ipv6ToBigInt(host: string): bigint | null {
+  const literal = host.replace(/^\[|\]$/g, "").split("%", 1)[0]!;
+  // Every IPv6 literal has a colon and no host name does, however much names
+  // such as fedoraproject.org, feedly.com or ffmpeg.org start like one.
+  if (!literal.includes(":")) return null;
+  let canonical: string;
+  try {
+    // The URL parser writes every spelling the same way: hex groups, one `::`.
+    canonical = new URL(`http://[${literal}]`).hostname;
+  } catch {
+    return null;
+  }
+  if (!canonical.startsWith("[")) return null;
+  const [left = [], right] = canonical
+    .slice(1, -1)
+    .split("::")
+    .map((half) => half.split(":").filter(Boolean));
+  const groups = right ? [...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right] : left;
+  return groups.reduce((ip, group) => (ip << 16n) | BigInt(`0x${group}`), 0n);
+}
+
+/** True if `ip` falls within `baseStr`/`bits`. */
+function cidr6Contains(ip: bigint, [baseStr, bits]: readonly [string, number]): boolean {
+  const shift = BigInt(128 - bits);
+  return ip >> shift === ipv6ToBigInt(baseStr)! >> shift;
+}
+
+/**
+ * True if `host` is an IPv6 literal that isn't on the public internet. One that
+ * stands for an IPv4 address is judged by that address.
+ */
+export function isBlockedIPv6(host: string): boolean {
+  const ip = ipv6ToBigInt(host);
+  if (ip === null) return false;
+  const embedded = IPV4_IN_IPV6.find((range) => cidr6Contains(ip, range));
+  if (embedded) return isBlockedUint32(Number((ip >> BigInt(96 - embedded[1])) & 0xffffffffn));
+  return !cidr6Contains(ip, PUBLIC_IPV6) || BLOCKED_IPV6_CIDRS.some((range) => cidr6Contains(ip, range));
 }
 
 /** Host-level SSRF verdict: safe, or blocked with a machine-readable reason. */
@@ -184,8 +184,7 @@ export function assertSafeHost(host: string): HostResult {
     return { ok: false, reason: "private_ipv4" };
   }
 
-  // IPv6 literal, bracketed (URL hostname) or bare (TCP host). `isBlockedIPv6`
-  // handles both forms and strips a `%zone`; on a non-IPv6 name it returns false.
+  // IPv6 literal, bracketed (URL hostname) or bare (TCP host), in any spelling.
   if (isBlockedIPv6(rawHost)) {
     return { ok: false, reason: "private_ipv6" };
   }

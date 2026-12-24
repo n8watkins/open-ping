@@ -6,9 +6,8 @@ import { homePage } from "../lib/home-page";
 import { EVENT_NAMES, type EventName } from "../../shared/events";
 
 /**
- * Landing page click counts, mounted at /api/events (docs/LANDING_AND_LOGIN_PLAN.md,
- * item 1.0). Cloudflare Web Analytics counts page views but has no custom
- * events, so the few clicks the plan measures are counted here.
+ * Landing page click counts, mounted at /api/events. Cloudflare Web Analytics counts page views but has no custom
+ * events, so the few clicks worth measuring are counted here.
  *
  * Private by design: a fixed list of event names, daily totals only (migration
  * 0012), no cookies, and nothing about the visitor is stored. The per-visitor
@@ -20,7 +19,7 @@ import { EVENT_NAMES, type EventName } from "../../shared/events";
  * writing) for the day at DAILY_CAP.
  *
  * Only a HOME_PAGE="landing" install counts anything; elsewhere both routes
- * answer 404, like the waitlist.
+ * answer 404.
  */
 export const events = new Hono<AppEnv>();
 

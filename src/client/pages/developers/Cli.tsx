@@ -79,7 +79,7 @@ export default function CliPage() {
             return (
               <li key={c.cmd} className="flex items-start gap-3 px-3 py-2.5 transition-colors hover:bg-surface-2/30">
                 <div className="min-w-0 flex-1">
-                  <code className="block overflow-x-auto font-mono text-[12.5px] whitespace-nowrap text-ink">{c.cmd}</code>
+                  <code tabIndex={0} className="block overflow-x-auto font-mono text-[12.5px] whitespace-nowrap text-ink">{c.cmd}</code>
                   <span className="mt-0.5 block text-xs text-ink-faint">{c.what}</span>
                 </div>
                 <CopyButton text={full} compact ariaLabel={`Copy ${c.cmd}`} />

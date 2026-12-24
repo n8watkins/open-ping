@@ -312,3 +312,17 @@ describe("activeHoursPerMonth", () => {
     expect(activeHoursPerMonth(s)).toBeCloseTo((16 * 30) / 7, 5);
   });
 });
+
+describe("a window inside the hour the spring clock change skips", () => {
+  const schedule = {
+    mode: "custom" as const,
+    timezone: "America/New_York",
+    days: [{ weekday: 0, periods: [{ start: "02:00", end: "02:30" }] }],
+    excludedDates: [],
+  };
+  it("is passed over for the next one, so the monitor doesn't wake for nothing", () => {
+    const next = nextActivePeriod(schedule, new Date("2027-03-14T05:00:00Z"))!;
+    expect(next.start.toISOString()).toBe("2027-03-21T06:00:00.000Z");
+    expect(next.end.toISOString()).toBe("2027-03-21T06:30:00.000Z");
+  });
+});

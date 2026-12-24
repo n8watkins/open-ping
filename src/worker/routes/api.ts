@@ -1,3 +1,4 @@
+import { isMonitoringDelayed } from "../lib/lease";
 import { Hono } from "hono";
 import type { AppEnv } from "../types";
 import pkg from "../../../package.json";
@@ -18,7 +19,6 @@ import { maintenance } from "./maintenance";
 import { publicStatus } from "./public";
 import { data } from "./data";
 import { isItDown } from "./is-it-down";
-import { waitlist } from "./waitlist";
 import { rekey } from "./rekey";
 import { reports } from "./reports";
 import { events } from "./events";
@@ -52,17 +52,15 @@ api.route("/public", publicStatus);
 // Public, UNAUTHENTICATED "is it down?" checker (SSRF-guarded + rate-limited).
 api.route("/tools/is-it-down", isItDown);
 
-// The OpenPing Hosted waitlist: public sign-up, admin list and CSV export.
-// Only accepts entries where WAITLIST_ENABLED is "true" (the canonical install).
-api.route("/waitlist", waitlist);
-
 // Landing page click counts (HOME_PAGE="landing" installs only): a public,
 // allow-listed counter and the admin totals Settings shows.
 api.route("/events", events);
 
 /**
  * Liveness/readiness probe: the running version, and whether the database
- * answers and has OpenPing's tables (503 when it doesn't).
+ * answers and has OpenPing's tables (503 when it doesn't). It also says whether
+ * scheduled checks have stopped (null when that can't be read), so a monitor
+ * somewhere else can watch this one.
  */
 api.get("/health", async (c) => {
   let db = false;
@@ -72,8 +70,10 @@ api.get("/health", async (c) => {
   } catch (e) {
     console.error("health: database check failed", e);
   }
+  const now = Date.now();
+  const monitoringDelayed = db ? await isMonitoringDelayed(c.env, now).catch(() => null) : null;
   return c.json(
-    { ok: db, name: "OpenPing", version: pkg.version, time: new Date().toISOString(), db },
+    { ok: db, name: "OpenPing", version: pkg.version, time: new Date(now).toISOString(), db, monitoringDelayed },
     db ? 200 : 503,
   );
 });

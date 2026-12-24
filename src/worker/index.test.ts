@@ -103,14 +103,45 @@ describe("worker fetch - SPA fallback + secureHeaders", () => {
     expect(await other.text()).toBe("<!doctype html><title>spa</title>");
   });
 
+  it("sends the old /pricing address to the landing page's Free plan section", async () => {
+    const landing = { ...makeEnv(), HOME_PAGE: "landing" } as Env;
+    const res = await worker.fetch!(new Request("https://example.com/pricing"), landing, ctx);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/#free-plan");
+    // Every other install never had it.
+    expect((await worker.fetch!(new Request("https://example.com/pricing"), makeEnv(), ctx)).status).toBe(404);
+  });
+
+  it("answers the old waitlist addresses and email links with a page saying it's closed", async () => {
+    // Settings an updated install may still have, which no longer do anything.
+    const old = { WAITLIST_ENABLED: "true", TURNSTILE_SITE_KEY: "0x0", TURNSTILE_SECRET_KEY: "0x0" };
+    const landing = { ...makeEnv(), ...old, HOME_PAGE: "landing" } as unknown as Env;
+    for (const [method, path] of [
+      ["GET", "/waitlist"],
+      ["GET", "/waitlist/confirm?t=abc"],
+      ["POST", "/waitlist/confirm"],
+      ["GET", "/waitlist/leave?t=abc"],
+      ["POST", "/waitlist/leave?t=abc"],
+    ] as const) {
+      const res = await worker.fetch!(new Request(`https://example.com${path}`, { method }), landing, ctx);
+      expect(res.status, `${method} ${path}`).toBe(200);
+      expect(await res.text(), `${method} ${path}`).toContain("The waitlist is closed");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+    }
+    const api = await worker.fetch!(new Request("https://example.com/api/waitlist", { method: "POST" }), landing, ctx);
+    expect(api.status).toBe(404);
+    const elsewhere = await worker.fetch!(new Request("https://example.com/waitlist/leave?t=abc"), makeEnv(), ctx);
+    expect(elsewhere.status).toBe(404);
+  });
+
   it("lets Cloudflare Web Analytics load and report, and nothing else", async () => {
     const res = await worker.fetch!(new Request("https://example.com/"), makeEnv(), ctx);
     const csp = res.headers.get("content-security-policy") ?? "";
     const directive = (name: string) =>
       csp.split(";").map((d) => d.trim()).find((d) => d.startsWith(`${name} `)) ?? "";
     expect(directive("script-src")).toContain("https://static.cloudflareinsights.com");
-    // Cloudflare's analytics reporter, and the canonical install for the Hosted waitlist form.
-    expect(directive("connect-src")).toBe("connect-src 'self' https://cloudflareinsights.com https://openping.n8builds.dev");
+    // Cloudflare's analytics reporter.
+    expect(directive("connect-src")).toBe("connect-src 'self' https://cloudflareinsights.com");
     // No wildcard hosts crept in.
     expect(directive("script-src")).not.toContain("*");
   });

@@ -447,8 +447,6 @@ export interface PlannedWrite {
   group: WriteGroup;
   prevState: MonitorState;
   stateChanged: boolean;
-  /** The next_check_at the write sets (epoch ms). */
-  nextCheckAt?: number;
 }
 
 /**
@@ -480,8 +478,6 @@ export async function planCheckResult(
   outcome: CheckOutcome,
   cur: StateRow | null,
   ctx: WriteContext,
-  /** The next check's time when the scheduler sets it (lib/cadence.ts); otherwise one interval after this check. */
-  opts: { nextAt?: number } = {},
 ): Promise<PlannedWrite> {
   const now = outcome.at;
   const prevState: MonitorState = cur?.state ?? "unknown";
@@ -492,7 +488,7 @@ export async function planCheckResult(
   // A certificate that can't be read from here isn't a success either.
   const succeeded = outcome.ok && outcome.state !== "cant_check";
   const lastSuccessAt = succeeded ? now : (cur?.last_success_at ?? null);
-  const next = opts.nextAt ?? nextCheckAt(monitor.schedule, new Date(now), monitor.intervalSeconds).getTime();
+  const next = nextCheckAt(monitor.schedule, new Date(now), monitor.intervalSeconds).getTime();
 
   // A failed warm-up cycle does NOT open an incident - it is the one grace cycle
   // a cold start gets. Preserve any existing incident pointer untouched.
@@ -637,7 +633,7 @@ export async function planCheckResult(
       ),
     ],
   });
-  return { group, prevState, stateChanged, nextCheckAt: next };
+  return { group, prevState, stateChanged };
 }
 
 /**

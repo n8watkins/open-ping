@@ -69,8 +69,8 @@ describe("finishing setup", () => {
     )
       .bind(await sha256hex("raw-session"), now, now + 60_000, now)
       .run();
-    const { sessionCookieName } = await import("../../src/worker/lib/sessions");
-    const res = await setup("complete", {}, { cookie: `${sessionCookieName(fresh)}=raw-session`, "x-csrf-token": "csrf" });
+    const { SESSION_COOKIE } = await import("../../src/worker/lib/sessions");
+    const res = await setup("complete", {}, { cookie: `${SESSION_COOKIE}=raw-session`, "x-csrf-token": "csrf" });
     expect(res.status).toBe(200);
   });
 
@@ -90,6 +90,7 @@ describe("a target that can never be checked", () => {
       { type: "http", config: { url: "http://192.168.1.10/" } },
       { type: "http", config: { url: "https://user:pass@example.com/" } },
       { type: "tcp", config: { host: "127.1", port: 5432 } },
+      { type: "tcp", config: { host: "0:0:0:0:0:ffff:10.0.0.1", port: 5432 } },
       { type: "cert", config: { host: "nas.lan" } },
     ]) {
       const res = await create(body);

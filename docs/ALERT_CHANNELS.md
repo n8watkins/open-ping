@@ -59,9 +59,14 @@ It shows when the update was posted and links to the incident in OpenPing.
 ## Delivery, retries and rate limits
 
 Alerts go through a durable outbox.
-A failed delivery is retried up to 5 times, waiting 1, 2, 4 and then 8 minutes (at most an hour), and each cron run (every 12 minutes) sends what is due.
+A failed delivery is retried for 24 hours, waiting 1, 2, 4 and then 8 minutes, and so on up to an hour, and each cron run (every 12 minutes) sends what is due.
+After a day it is given up on, and Settings > System counts it under **Alerts given up on**.
+An alert the channel refuses for good (a deleted webhook, a bad address) isn't retried that long.
+A channel that fails is tried once per run, and the others' alerts go first, so one broken channel doesn't hold up the rest.
+If a monitor recovers before its "down" alert could be sent, only the recovery is sent, never "down" after "recovered".
+A run marks the alerts it is about to send, so an overlapping run can't send them twice; if a run is cut off in the middle, they go out about 16 minutes later.
 When a provider rate-limits OpenPing (HTTP 429), the next attempt waits at least as long as it asked: Slack's, Teams' and Discord's `Retry-After` header, or Telegram's `retry_after`.
-The channel's row in **Alerts** shows the last error, for example `slack_error: no_service` or `telegram_error: Bad Request: chat not found`.
+The channel's row in **Alerts** shows the last error, for example `slack_error: no_service` or `telegram_error: Bad Request: chat not found`, without the webhook URL or bot token if the answer repeated it.
 
 ## Slack
 
@@ -130,9 +135,15 @@ Sources, checked on 2026-10-28: [Bot API: sendMessage](https://core.telegram.org
 Create a webhook in the Discord channel's **Integrations** settings and paste its URL.
 Alerts are embeds coloured like the other chat channels.
 
+OpenPing accepts `https://discord.com/api/webhooks/<id>/<token>`, with or without an API version (`/api/v10/...`) and a query such as `?thread_id=...`, and the same on `discordapp.com` and on the `canary.` and `ptb.` hosts of both.
+For a relay or another service that takes Discord's format, use a generic webhook if it can read [OpenPing's payload](#webhook); a Discord channel saved with such an address before this check existed keeps working.
+
+Sources, checked on 2026-12-24: [API reference](https://docs.discord.com/developers/reference#base-url) (base URL and versions), [Execute webhook](https://docs.discord.com/developers/resources/webhook#execute-webhook) (path and query).
+
 ## Webhook
 
 Any https URL that does not point at a private, loopback or link-local address.
+Use the receiver's final address: a redirect with `307` or `308` is followed, at most 3 times and only to another such URL, and any other redirect is a failed delivery (`webhook_error: redirect_not_followed`), because it would lose the alert.
 With a signing secret, each request carries `X-OpenPing-Timestamp` and `X-OpenPing-Signature: sha256=<HMAC-SHA256 of "<timestamp>.<body>">`.
 The body is the notification payload as JSON, posted with `Content-Type: application/json`:
 

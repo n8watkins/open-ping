@@ -1,3 +1,4 @@
+import { isTimeZone, maintenanceStatus } from "../../shared/maintenance-schedule";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types";
@@ -26,6 +27,8 @@ const recurrenceSchema = z.object({
   weekday: z.number().int().min(0).max(6),
   start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   durationMinutes: z.number().int().positive(),
+  /** The zone `weekday` and `start` are in; UTC when left out. */
+  timezone: z.string().refine(isTimeZone, "invalid timezone").optional(),
 });
 
 export const maintenanceCreateSchema = z
@@ -73,7 +76,9 @@ export const maintenanceUpdateSchema = z
 
 maintenance.get("/", async (c) => {
   const list = await listMaintenanceWindows(c.env);
-  return c.json({ windows: list });
+  const now = Date.now();
+  // `status` so the CLI needn't work out weekly windows and time zones itself.
+  return c.json({ windows: list.map((w) => ({ ...w, status: maintenanceStatus(w, now) })) });
 });
 
 maintenance.post("/", async (c) => {

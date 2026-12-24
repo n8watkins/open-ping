@@ -21,6 +21,7 @@ import {
 } from "../lib/passkey-ceremony";
 import { getAdminGithubLogin, getAdminEmail } from "../lib/admin";
 import { getSetting } from "../db/settings";
+import { refusePublicCaller } from "../lib/public-limit";
 import { CSRF_HEADER, getSession } from "../lib/sessions";
 import { timingSafeEqual } from "../lib/timing";
 import { isValidMasterKey } from "../lib/crypto";
@@ -28,6 +29,9 @@ import { emailConfigured } from "../notifications/mail";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const SETUP_TOKEN_HEADER = "x-setup-token";
+/** Tries of the SETUP_TOKEN a minute. The whole wizard takes about a dozen calls. */
+const SETUP_PER_IP_LIMIT = 60;
+const SETUP_GLOBAL_LIMIT = 600;
 
 const setupStepSchema = z.enum([
   "welcome",
@@ -151,6 +155,12 @@ async function guardSetup(c: Context<AppEnv>): Promise<Response | null> {
     return c.json({ error: "setup_token_not_configured" }, 503);
   }
   const provided = c.req.header(SETUP_TOKEN_HEADER);
+  if (provided) {
+    // Before the comparison: past the limit, not even the right token gets in,
+    // so guessing on tells a caller nothing.
+    const limited = await refusePublicCaller(c, "setup", SETUP_PER_IP_LIMIT, SETUP_GLOBAL_LIMIT);
+    if (limited) return limited;
+  }
   if (!(await checkSetupToken(c.env.SETUP_TOKEN, provided))) {
     return c.json({ error: "setup_token_invalid" }, 403);
   }

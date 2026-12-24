@@ -1,3 +1,4 @@
+import { useFocusFirstField, useFocusReturn } from "../lib/useFormFocus";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -25,9 +26,6 @@ import {
 import { useFetch } from "../lib/useFetch";
 import { api, ApiError } from "../lib/api";
 import { useBootstrap } from "../lib/bootstrap";
-import { channelKindRefused, planLimitFromError, usePlan } from "../lib/plan-limits";
-import { PlanLimitNotice } from "../components/PlanLimitNotice";
-import type { PlanLimitBody } from "../../shared/hosted-contract";
 import {
   isPushSupported,
   registerServiceWorker,
@@ -43,6 +41,7 @@ import { PageTitle } from "../components/ui/PageTitle";
 import { formatRelativeTime } from "../lib/format";
 import { cn } from "../lib/cn";
 import {
+  checkDiscordWebhookUrl,
   checkSlackWebhookUrl,
   checkTeamsWebhookUrl,
   checkTelegramBotToken,
@@ -163,6 +162,7 @@ export default function Integrations() {
 
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const focusRoot = useFocusReturn<HTMLDivElement>(adding ? "new" : editingId);
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({});
   const [rowBusy, setRowBusy] = useState<Record<string, boolean>>({});
 
@@ -221,7 +221,7 @@ export default function Integrations() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div ref={focusRoot} className="mx-auto max-w-6xl">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <PageTitle description="Where OpenPing sends alerts: chat, email, webhooks and the devices you get push on.">
           Alerts
@@ -239,10 +239,11 @@ export default function Integrations() {
       <section className="mt-6 animate-enter">
         <Card>
           <CardHeader>
-            <CardTitle>Notification channels</CardTitle>
+            <CardTitle as="h2">Notification channels</CardTitle>
             {!adding && (
               <button
                 type="button"
+                data-opens="new"
                 onClick={() => {
                   setAdding(true);
                   setEditingId(null);
@@ -441,9 +442,11 @@ function ChannelRow({
             <Power className="size-4" />
           )}
         </IconButton>
-        <IconButton title="Edit" onClick={onEdit} disabled={busy}>
-          <Pencil className="size-4" />
-        </IconButton>
+        <span data-opens={channel.id} className="contents">
+          <IconButton title="Edit" onClick={onEdit} disabled={busy}>
+            <Pencil className="size-4" />
+          </IconButton>
+        </span>
         <IconButton title={`Delete ${channel.name ?? channel.type}`} onClick={onDelete} disabled={busy} danger>
           <Trash2 className="size-4" />
         </IconButton>
@@ -498,11 +501,10 @@ function ChannelForm({
   onCancel: () => void;
 }) {
   const isEdit = existing != null;
-  // Hosted mode: a new channel starts on a kind the plan includes.
-  const plan = usePlan();
+  const formRef = useFocusFirstField<HTMLDivElement>();
   const initialType: ChannelType = isChannelType(existing?.type)
     ? existing.type
-    : (CHANNEL_TYPES.find((t) => !channelKindRefused(plan, t)) ?? "slack");
+    : (CHANNEL_TYPES[0] ?? "slack");
 
   const [type, setType] = useState<ChannelType>(initialType);
   const [name, setName] = useState(existing?.name ?? "");
@@ -518,9 +520,6 @@ function ChannelForm({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // A kind the plan doesn't include: known when it's picked, or answered by the server (402).
-  const [refused, setRefused] = useState<PlanLimitBody | null>(null);
-  const kindLimit = isEdit ? null : (refused ?? channelKindRefused(plan, type));
 
   function buildConfig(): Record<string, unknown> {
     if (type === "discord" || type === "slack" || type === "teams") return { url: url.trim() };
@@ -536,6 +535,7 @@ function ChannelForm({
   /** The same destination checks the server runs, for an instant answer. */
   function localProblem(): string | null {
     const u = url.trim();
+    if (type === "discord" && u) return targetMessage(checkDiscordWebhookUrl(u));
     if (type === "slack" && u) return targetMessage(checkSlackWebhookUrl(u));
     if (type === "teams" && u) return targetMessage(checkTeamsWebhookUrl(u));
     if (type === "telegram") {
@@ -572,9 +572,7 @@ function ChannelForm({
       }
       onSaved();
     } catch (err) {
-      const limit = planLimitFromError(err);
-      if (limit) setRefused(limit);
-      else setError(errMessage(err, "Could not save channel."));
+      setError(errMessage(err, "Could not save channel."));
     } finally {
       setSaving(false);
     }
@@ -583,9 +581,9 @@ function ChannelForm({
   const formClass = "space-y-3 rounded-lg border border-line bg-surface-2/40 p-4";
   const head = (
     <div className="flex items-center justify-between">
-      <h4 className="text-sm font-medium">
+      <h3 className="text-sm font-medium">
         {isEdit ? "Edit channel" : "Add channel"}
-      </h4>
+      </h3>
       <button
         type="button"
         onClick={onCancel}
@@ -604,32 +602,20 @@ function ChannelForm({
         onChange={(e) => {
           setType(e.target.value as ChannelType);
           setError(null);
-          setRefused(null);
         }}
         className="input"
       >
         {CHANNEL_TYPES.map((t) => (
           <option key={t} value={t}>
             {t === "webhook" ? "Webhook" : metaFor(t).label}
-            {channelKindRefused(plan, t) ? " (upgrade)" : ""}
           </option>
         ))}
       </select>
     </Field>
   );
 
-  // Hosted mode, a kind the plan doesn't include: the way to it, not a form that can't be saved.
-  if (kindLimit) {
-    return (
-      <div className={formClass}>
-        {head}
-        {typeField}
-        <PlanLimitNotice limit={kindLimit} />
-      </div>
-    );
-  }
-
   return (
+    <div ref={formRef}>
     <form onSubmit={submit} className={formClass}>
       {head}
 
@@ -829,20 +815,17 @@ function ChannelForm({
               className="input"
             />
           </Field>
-          {/* OpenPing Hosted sends from its own verified address. */}
-          {!plan && (
-            <Field label="From address (optional)">
-              <input
-                name="from"
-                autoComplete="off"
-                value={from}
-                onChange={(e) => setFrom(e.target.value)}
-                placeholder="openping@example.com"
-                type="email"
-                className="input"
-              />
-            </Field>
-          )}
+          <Field label="From address (optional)">
+            <input
+              name="from"
+              autoComplete="off"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              placeholder="openping@example.com"
+              type="email"
+              className="input"
+            />
+          </Field>
         </>
       )}
 
@@ -870,6 +853,7 @@ function ChannelForm({
         </button>
       </div>
     </form>
+    </div>
   );
 }
 
@@ -1026,7 +1010,7 @@ function PushDevices({ csrf }: { csrf: string | undefined }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Push devices</CardTitle>
+        <CardTitle as="h2">Push devices</CardTitle>
         <div className="flex items-center gap-2">
           {inApp && (
             <button
