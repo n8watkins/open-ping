@@ -66,6 +66,15 @@ describe("runTcpCheck", () => {
     expect(mockedConnect).not.toHaveBeenCalled();
   });
 
+  it.each(["::1", "0:0:0:0:0:0:0:1", "[0:0:0:0:0:0:0:1]", "0:0:0:0:0:ffff:7f00:1", "fd00:0:0:0:0:0:0:1", "127.1"])(
+    "returns blocked_host for %s, however a private address is spelled",
+    async (host) => {
+      const r = await runTcpCheck(makeConfig({ host, port: 80 }));
+      expect(r.error).toBe("blocked_host");
+      expect(mockedConnect).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects port 25 at the zod layer", () => {
     expect(
       tcpConfigSchema.safeParse({ host: "mail.example.com", port: 25 }).success,
