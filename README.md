@@ -3,8 +3,8 @@
 Open-source **uptime monitoring and public status pages** that run entirely
 inside your own Cloudflare account - no central service, no operational database
 to manage, no monitoring subscription.
-Prefer not to run it yourself? OpenPing Hosted ($24 a year) is coming; join the
-waitlist on [openping.n8builds.dev](https://openping.n8builds.dev/#pricing).
+Free and MIT licensed: Cloudflare's Free plan covers about 37 monitors that are
+on at the same time ([docs/FREE_TIER.md](./docs/FREE_TIER.md)).
 
 Its defining feature is **schedule-aware monitoring**: applications are checked
 (and optionally kept awake) only during the hours that matter. Outside those

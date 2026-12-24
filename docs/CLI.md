@@ -30,10 +30,10 @@ On the **Developers** page each resource is a row with a Read and an Edit checkb
 | Reports and data | `reports` | `read` |
 | | `diagnostics` | `read` |
 | | `backups` | `read` (full export), `edit` (import; what the backup holds also needs `edit` of `monitors`, `maintenance` and `incidents`) |
-| | `site` | `read` (landing page click counts and the waitlist) |
+| | `site` | `read` (landing page click counts) |
 | Account | `settings` | `read`, `edit` |
 | | `encryption` | `read` (key status), `edit` (re-encrypt) |
-| | `security` | `read` (sessions, passkeys, support access), `edit` |
+| | `security` | `read` (sessions, passkeys), `edit` |
 
 `admin` (Full access on the page) is everything, including anything added later.
 **Bulk select** on the page offers All read, All read and edit, Clear all, and starting points (Monitoring sync, Maintenance, Read-only) that only tick boxes you can then change.

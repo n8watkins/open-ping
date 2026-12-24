@@ -17,7 +17,7 @@ import {
 
 /**
  * The admin sign-in, shared by /login and the landing page's owner sign-in
- * dialog (docs/LANDING_AND_LOGIN_PLAN.md, section 2). It says whose OpenPing
+ * dialog. It says whose OpenPing
  * this is, shows only the sign-in methods this install has set up, and gives
  * anyone who isn't the admin somewhere useful to go instead.
  */

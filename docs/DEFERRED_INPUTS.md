@@ -43,7 +43,7 @@ The drill checks, with a real failure: detection, the incident, the down and rec
 
 - [ ] Open https://github.com/n8watkins/open-ping (after this change is merged) and click **Deploy to Cloudflare** in the README.
 - [ ] In the form, keep the suggested names (or add `-test` to the Worker, repository and database names), and paste a `MASTER_KEY` and `SETUP_TOKEN` made with `openssl rand -base64 32`.
-  Note what the form shows: does it list exactly those two secrets plus the three vars, with the descriptions from `package.json`, and a D1 database to create?
+  Note what the form shows: does it list exactly those two secrets plus the vars, with the descriptions from `package.json`, and a D1 database to create?
 - [ ] Watch the build log (Workers & Pages, the new Worker, Deployments, or the build link the form shows).
   It should run `npm ci`, `npm run build`, then `npm run deploy`, and print either migrations applied before the deploy or "The D1 database does not exist yet", then the deploy, then the migrations.
 - [ ] Open the new `*.workers.dev` address: the setup page should ask for the setup token, and the welcome step should show "Encryption at rest configured".
@@ -56,45 +56,11 @@ Why: everything the button runs was checked locally on 2026-10-28 (a clean clone
 The test creates a separate Worker and D1 database in your account, so it can't touch openping.n8builds.dev, and both can be deleted afterwards.
 Cloudflare's docs (Deploy buttons page, updated 2026-10-12) say the button provisions D1 and runs the `deploy` script; they don't say how it treats a config without a `database_id`, which is the main thing this click confirms.
 
-### 6. OpenPing Hosted: nothing to do
+### 6 and 7. Nothing to do
 
-OpenPing is self-host only and the paid hosting code is removed, so its owner setup is gone too.
-The number stays so the sections below keep theirs.
+These were the owner's setup for a paid hosted version and the review of its legal pages; both were dropped, because OpenPing is self-host only.
+The numbers stay so the section below keeps its own.
 
-### 7. Before launch: review the Terms of Service and the Privacy Policy
-
-The drafts are [docs/legal/TERMS.md](./legal/TERMS.md) and [docs/legal/PRIVACY.md](./legal/PRIVACY.md) (PR #74), written for Hosted and no longer served anywhere.
-They are drafts, not legal advice; have a lawyer review them if revenue justifies it (decision D9).
-Every placeholder is marked `[TO FILL: ...]` in the Markdown and shows highlighted on the page.
-
-Fill in:
-
-- [ ] The provider's legal name: your own name or a company's (Terms intro and section 1, Privacy intro and section 15).
-- [ ] A postal address for the provider (the same places).
-- [ ] The minimum age to hold an account; 18 is proposed (Terms section 3, Privacy section 11).
-- [ ] The governing law and the courts for disputes (Terms section 21).
-- [ ] How long tax law makes you keep billing records, for example 7 years (Privacy section 4).
-- [ ] How long support email is kept, for example 2 years after the last message (Privacy section 4).
-- [ ] The mailbox provider that receives support@n8builds.dev, which is a sub-processor (Privacy section 5).
-- [ ] Whether Hosted is offered to people in the EU and the UK, and if so whether an EU or UK representative is needed (Privacy section 7).
-- [ ] Whether Cloudflare Web Analytics is on for openping.n8builds.dev: keep that line in Privacy section 13, or delete it.
-
-Decide:
-
-- [ ] **Refund policy.** Proposed: a full refund of any payment, first year or renewal, if asked within 30 days; after that no refund, but the service runs to the end of the paid year; a pro-rata refund if we end a plan with the customer not at fault (Terms section 7).
-  EU and UK consumers may also have a 14-day right to withdraw from an online purchase; the terms keep any such right.
-- [ ] **Renewal reminder.** Terms section 5 promises an email before each yearly renewal, and nothing sends one yet.
-  In the Stripe dashboard, turn on the emails about upcoming renewals (Billing settings, subscriptions and emails), or ask the agent to build one.
-  Some US states, California among them, require a notice before a yearly automatic renewal.
-- [ ] **Notice periods** the drafts promise: 30 days before a renewal at a new price, 30 days before a change to the terms that matters (with a refund of the unused year to a customer who cancels because of it), and 60 days if Hosted is ever shut down.
-- [ ] **Liability cap:** what the customer paid in the 12 months before the claim (Terms section 18).
-- [ ] **How acceptance is shown.** Today a line under the sign-up buttons says "By continuing, you agree to the Terms of Service and the Privacy Policy", and the account records the version and the time.
-  A checkbox to tick is stronger evidence of agreement, at the cost of one more tap; say if you want one.
-- [ ] **When support may sign in to a customer's OpenPing:** the drafts say only to help with something the customer asked about, or, when there is no other way, to stop abuse or fix a fault (Terms section 12).
-- [ ] **Data processing agreements (DPAs)** with Cloudflare, Stripe and Resend: Privacy section 8 relies on them for data leaving the EU and the UK.
-  Cloudflare's and Stripe's are part of their standard terms; check that each is accepted in its dashboard, and accept Resend's.
-
-Then tell the agent, which will fill the text, change the "Last updated" date (new accounts then accept the new version), and tick this item.
 ### 8. Later: the Android app in Google Play
 
 The app is built and CI makes a debug APK you can install now ([ANDROID.md](./ANDROID.md#ci-and-installing-a-build-on-your-phone)).
@@ -106,7 +72,7 @@ These are for the store and for notifications; the agent walks you through each 
 - [ ] Create a Firebase project, add the Android app `dev.n8builds.openping`, and put its four values in the repository's Actions variables (`FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID`, `FIREBASE_API_KEY`, `FIREBASE_SENDER_ID`).
 - [ ] Generate a Firebase service account key and set it on openping.n8builds.dev as the `FCM_SERVICE_ACCOUNT` secret; keep the file in your password manager and delete the download.
 - [ ] Make the upload key (`keytool`, in ANDROID.md, "Signing") and save the file and its passwords in your password manager.
-- [ ] Store listing: descriptions, a feature graphic, phone screenshots, category Tools, a contact email, and the privacy policy link (the draft in section 7, with a short section on the app added).
+- [ ] Store listing: descriptions, a feature graphic, phone screenshots, category Tools, a contact email, and a link to a privacy policy on a public page, which still has to be written ([ANDROID.md](./ANDROID.md)).
 - [ ] Optional: after the first upload, set `ANDROID_APP_LINKS` to the app signing certificate's SHA-256 so passkeys also work inside the app.
 
 Why: Google charges the developer account once; FCM is free.

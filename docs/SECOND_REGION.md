@@ -27,7 +27,7 @@ This builds on [Confirm before alerting](./MONITOR_TYPES.md#confirm-before-alert
 - When the Durable Object can't be reached, throws, or doesn't answer within the probe's timeout plus 15 seconds, the re-check runs where the check ran.
 - The run's hold always covers that local re-check, so a failed hop never leaves a failure unconfirmed.
 - When the run can't afford a re-check at all, the failure waits for the next run, as before.
-- An install deployed without the Durable Object (an older template, or a Hosted bundle without the binding) behaves exactly as before.
+- An install deployed without the Durable Object (an older template, for example) behaves exactly as before.
 
 ## What it costs
 
