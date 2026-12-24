@@ -84,7 +84,7 @@ Prefer a scoped token from **Developers** for anything but your own terminal.
 
 An agent that keeps monitors in sync, opens maintenance windows or reads status should get its own narrow, expiring token, never the admin secret.
 
-1. In the app, open **Developers > API tokens**, name the token (for example "Claude Code agent"), choose **Monitoring sync** (`read` and `monitors:write`; add `maintenance:write` if it should open maintenance windows), set **Expires after** to 90 days, and select **Create token**.
+1. In the app, open **Developers > API tokens**, name the token (for example "Claude Code agent"), use **Bulk select > Monitoring sync** (read access, plus editing monitors; also tick **Edit** for maintenance windows if it should open them), set **Expires after** to 90 days, and select **Create token**.
 2. Copy the token, then store it in your secret store instead of a file, for example with `pass-env`:
 
    ```sh
@@ -99,7 +99,9 @@ An agent that keeps monitors in sync, opens maintenance windows or reads status 
    pass-env run -- node scripts/op.mjs monitors list
    ```
 
-The agent cannot delete monitors, change alert channels, read settings or export data, and it cannot create a token for itself.
+The agent cannot change alert channels, read settings or export data, and it cannot create a token for itself.
+**It can delete monitors, with their history**: editing monitors includes deleting them, and there is no permission for one without the other.
+Give an agent that only needs to look the **Read-only** starting point instead.
 When the token expires, create a new one the same way and run the `pass-env set` command again.
 The same token works for the [MCP server](./MCP.md), which then offers the agent only the tools its scopes allow.
 

@@ -251,6 +251,7 @@ export async function rotateHeartbeatToken(
 export async function createMonitor(
   env: Env,
   input: CreateMonitorInput,
+  opts: { paused?: boolean } = {},
 ): Promise<MonitorRecord> {
   const id = newId("mon");
   const now = Date.now();
@@ -284,7 +285,7 @@ export async function createMonitor(
       input.type,
       input.name,
       input.enabled ? 1 : 0,
-      0,
+      opts.paused ? 1 : 0,
       intervalSeconds,
       graceSeconds,
       input.confirmFailures,

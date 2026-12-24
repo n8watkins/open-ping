@@ -38,7 +38,7 @@ OpenPing uses it as an AES-256-GCM key with a fresh random 12-byte nonce for eve
 Ciphertext is stored in the versioned form `v2:<key id>:<base64 nonce>:<base64 ciphertext and tag>`.
 The key id is 8 hex characters derived from the key with HMAC-SHA-256 over a fixed label.
 It is not secret, it cannot be used to recover the key, and it tells OpenPing which key sealed a value without trying each one.
-Settings > Encryption keys shows the id of the current key, so you can tell keys apart without ever displaying one.
+Settings > Sign-in & security shows the id of the current key, so you can tell keys apart without ever displaying one.
 
 Releases before key ids wrote `v1:<base64 nonce>:<base64 ciphertext and tag>`.
 Those values stay readable: OpenPing tries `MASTER_KEY` first and then `MASTER_KEY_PREVIOUS`.
@@ -121,7 +121,7 @@ Compatibility upgrades therefore happen as records are used:
 - An older notification-channel capability URL or secret is encrypted the next time that channel is read or updated with `MASTER_KEY` configured.
 - An older plaintext notification outbox payload is encrypted when the dispatcher claims it for delivery.
 
-For immediate hardening after an upgrade, configure `MASTER_KEY` and click **Re-encrypt now** in Settings > Encryption keys (or call `POST /api/admin/rekey`, below).
+For immediate hardening after an upgrade, configure `MASTER_KEY` and click **Re-encrypt now** in Settings > Sign-in & security (or call `POST /api/admin/rekey`, below).
 The pass encrypts every legacy plaintext value in the classes above at once.
 That includes an unsealed monitor configuration, a plaintext VAPID private key generated before `MASTER_KEY` was configured, and a Web Push subscription from before migration 0008, which also receives its endpoint digest.
 Heartbeat tokens are hashes rather than ciphertext, so rotate any legacy plaintext heartbeat token from the monitor detail screen.
@@ -169,7 +169,7 @@ These steps rotate a production install deployed with `npm run deploy:prod`.
 Run `node scripts/prod-config.mjs` first, so the gitignored `.wrangler.prod.jsonc` exists, and pass `-c .wrangler.prod.jsonc` to every Wrangler command.
 A template install without `deploy.local.json` can drop the `-c` flag.
 
-1. Deploy a release that includes key rotation, and confirm that Settings > Encryption keys shows a current key id.
+1. Deploy a release that includes key rotation, and confirm that Settings > Sign-in & security shows a current key id.
 2. Back up D1 and keep the file with the current key, because only that key can decrypt it:
 
    ```bash
@@ -189,7 +189,7 @@ A template install without `deploy.local.json` can drop the `-c` flag.
    npx wrangler secret put MASTER_KEY_PREVIOUS -c .wrangler.prod.jsonc
    ```
 
-   Settings > Encryption keys should now show the same id for the current and the previous key.
+   Settings > Sign-in & security should now show the same id for the current and the previous key.
    Setting the previous key first means there is never a moment in which stored values are unreadable.
 5. Set `MASTER_KEY` to the **new** key:
 
@@ -198,7 +198,7 @@ A template install without `deploy.local.json` can drop the `-c` flag.
    ```
 
    The current key id changes, the badge reads "Rotation in progress", and everything keeps working through the previous key.
-6. Run the re-encryption pass: click **Re-encrypt now** in Settings > Encryption keys, or loop the API:
+6. Run the re-encryption pass: click **Re-encrypt now** in Settings > Sign-in & security, or loop the API:
 
    ```bash
    cursor=null
@@ -244,17 +244,17 @@ Set a fresh key so that new values are protected again:
 
 1. Back up D1 as in step 2 above, even though some of it is unreadable.
 2. Generate a new key, save it in your secret manager, and set it as `MASTER_KEY` without setting `MASTER_KEY_PREVIOUS`.
-3. Open Settings > Encryption keys, or `GET /api/admin/rekey/status`, for the list of unreadable values by storage class, row id and field.
+3. Open Settings > Sign-in & security, or `GET /api/admin/rekey/status`, for the list of unreadable values by storage class, row id and field.
 4. Fix each storage class that is listed:
 
    - **Monitor configuration:** the whole configuration of each listed monitor is unreadable, so its checks fail until it is fixed.
      Open the monitor's edit page, enter the URL again along with its headers, body and credentials, and save.
      History, schedule and notification settings are kept.
-   - **Notification channel secrets:** in Integrations, edit each listed Discord, Slack, Teams or webhook channel and enter the URL again, or a Telegram channel's bot token.
+   - **Notification channel secrets:** in Alerts, edit each listed Discord, Slack, Teams or webhook channel and enter the URL again, or a Telegram channel's bot token.
      Until then its deliveries fail with `channel_secret_unreadable` and nothing is sent.
      Re-enter a webhook's HMAC secret as well, because a blank secret keeps the unreadable one, which the status still lists.
    - **VAPID private key:** Web Push cannot sign messages, and existing browser subscriptions belong to the old key pair.
-     Delete the stored key pair, generate a new one under Integrations, and subscribe each device again.
+     Delete the stored key pair, generate a new one under Alerts, and subscribe each device again.
    - **Web Push subscriptions:** the device list fails to load while an unreadable subscription exists, so delete the listed rows directly.
    - **Notification outbox payloads:** a pending delivery fails closed and is never sent, and delivered history is unreadable but harmless.
      Delete the listed rows if you want the status to read clean.
@@ -304,7 +304,7 @@ Otherwise the Cloudflare account is the root of trust:
 1. Set a new random `SETUP_TOKEN`: `npx wrangler secret put SETUP_TOKEN`, or the dashboard's Variables and Secrets.
 2. Open `/recover` on the install's own address, enter the token, and create a passkey; you are signed in.
    Recovery signs out every other session first, whichever way it signed in, so a device that lost control or a stolen cookie no longer works.
-3. Review Settings > Passkeys and remove every passkey you no longer have or don't recognize: a lost device's passkey still works until it is removed.
+3. Review Settings > Sign-in & security and remove every passkey you no longer have or don't recognize: a lost device's passkey still works until it is removed.
 
 Recovery accepts only a token whose hash differs from `setup_token_spent_hash`, then stores the new hash, so each token works once and the token that set the install up never does.
 On installs finished before passkeys existed nothing is recorded yet: the first passkey registration records the token set at that time, and recovery refuses until a new one is set.

@@ -709,6 +709,7 @@ async function cmdMonitorsCreate({ api, out, flags, config }) {
   if (first) out.line(first);
   if (monitor.heartbeatToken) {
     out.line(`Ping URL (shown only now, store it securely): ${config.url}/hb/${monitor.heartbeatToken}`);
+    out.line(`Ping it from the job: curl -fsS -X POST ${config.url}/hb/${monitor.heartbeatToken}`);
   }
 }
 
@@ -1135,5 +1136,10 @@ export async function run(argv, io = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  // The reader went away (`op status | head`): stop quietly, like other commands.
+  process.stdout.on("error", (err) => {
+    if (err.code === "EPIPE") process.exit(0);
+    throw err;
+  });
   process.exitCode = await run(process.argv.slice(2));
 }

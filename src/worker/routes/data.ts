@@ -261,6 +261,21 @@ const maintenanceImportSchema = z.object({
   privateNotes: z.string().nullable().optional(),
 });
 
+/** What makes two maintenance windows the same one: everything but their id and dates of creation. */
+function windowKey(w: Parameters<typeof createMaintenanceWindow>[1]): string {
+  const r = w.recurrence;
+  return JSON.stringify([
+    w.title ?? null,
+    w.scope,
+    w.scope === "monitors" ? [...(w.monitorIds ?? [])].sort() : null,
+    w.startsAt,
+    w.endsAt,
+    r ? [r.type, r.weekday, r.start, r.durationMinutes] : null,
+    w.publicMessage ?? null,
+    w.privateNotes ?? null,
+  ]);
+}
+
 /**
  * Minimal validation for the public-safe incident rows produced by `/export`
  * (no internal error text / private notes are present in a backup). Restored
@@ -362,13 +377,15 @@ data.post("/import", async (c) => {
   // Re-parse to obtain the typed, defaulted monitor inputs we'll create, keeping
   // each backup monitor's ORIGINAL id so incidents can be remapped to the new
   // monitor ids that createMonitor() will assign.
-  const validMonitors: { oldId: string | null; input: CreateMonitorInput }[] = [];
+  const validMonitors: { oldId: string | null; paused: boolean; input: CreateMonitorInput }[] = [];
   for (const m of backup.monitors) {
     const parsed = createMonitorSchema.safeParse(tolerantBackupInterval(m));
     if (parsed.success) {
       const rawId = (m as { id?: unknown }).id;
       validMonitors.push({
         oldId: typeof rawId === "string" ? rawId : null,
+        // Not a create field, so createMonitorSchema drops it.
+        paused: (m as { paused?: unknown }).paused === true,
         input: parsed.data,
       });
     }
@@ -431,7 +448,7 @@ data.post("/import", async (c) => {
   // imported incidents reference a monitor that actually exists (avoids a
   // foreign-key failure / orphaned rows on restore into a fresh instance).
   const monitorIdMap = new Map<string, string>();
-  for (const [index, { oldId, input }] of validMonitors.entries()) {
+  for (const [index, { oldId, paused, input }] of validMonitors.entries()) {
     if (skipExisting && existingNames.has(input.name)) {
       skippedMonitors++;
       // Link the backup's incidents to the existing same-named monitor.
@@ -439,7 +456,7 @@ data.post("/import", async (c) => {
       if (oldId && existingId) monitorIdMap.set(oldId, existingId);
       continue;
     }
-    const created = await createMonitor(c.env, resolved.get(index) ?? importedCheckInterval(input, plan));
+    const created = await createMonitor(c.env, resolved.get(index) ?? importedCheckInterval(input, plan), { paused });
     existingNames.add(input.name);
     existingIdByName.set(input.name, created.id);
     if (oldId) monitorIdMap.set(oldId, created.id);
@@ -453,6 +470,8 @@ data.post("/import", async (c) => {
     importedMonitors++;
   }
 
+  // Importing the same backup twice must not add its windows twice.
+  const existingWindows = new Set((await listMaintenanceWindows(c.env)).map(windowKey));
   let importedMaintenance = 0;
   let skippedMaintenance = 0;
   for (const w of backup.maintenance) {
@@ -472,7 +491,7 @@ data.post("/import", async (c) => {
       skippedMaintenance++;
       continue;
     }
-    await createMaintenanceWindow(c.env, {
+    const window = {
       title: parsed.data.title ?? null,
       scope: parsed.data.scope,
       monitorIds: parsed.data.scope === "global" ? null : monitorIds,
@@ -481,7 +500,14 @@ data.post("/import", async (c) => {
       recurrence: parsed.data.recurrence ?? null,
       publicMessage: parsed.data.publicMessage ?? null,
       privateNotes: parsed.data.privateNotes ?? null,
-    });
+    };
+    const key = windowKey(window);
+    if (existingWindows.has(key)) {
+      skippedMaintenance++;
+      continue;
+    }
+    existingWindows.add(key);
+    await createMaintenanceWindow(c.env, window);
     importedMaintenance++;
   }
 
@@ -489,9 +515,16 @@ data.post("/import", async (c) => {
   // monitor's id in this instance. Incidents whose monitor wasn't imported are
   // skipped (no dangling foreign key). `INSERT OR IGNORE` keeps re-import
   // idempotent (a colliding incident id is skipped). Restored rows are non-public.
+  //
+  // One still open in the backup is stored as resolved when the backup was
+  // taken: nothing here is checking that outage, and an open incident would
+  // swallow the monitor's next real one (no alert for an incident already open).
+  // If the monitor is still down, its next check opens and alerts a new one.
   let importedIncidents = 0;
   let skippedIncidents = 0;
   const importNow = Date.now();
+  const exportedAt = (raw as { exportedAt?: unknown }).exportedAt;
+  const backupAt = typeof exportedAt === "number" ? Math.min(exportedAt, importNow) : importNow;
   for (const inc of backup.incidents) {
     const parsed = incidentImportSchema.safeParse(inc);
     if (!parsed.success) {
@@ -504,21 +537,26 @@ data.post("/import", async (c) => {
       skippedIncidents++; // its monitor wasn't imported into this instance
       continue;
     }
+    const resolvedAt =
+      d.status === "open" ? Math.max(backupAt, d.startedAt) : (d.resolvedAt ?? null);
+    const durationSeconds =
+      d.status === "open" && resolvedAt !== null
+        ? Math.round((resolvedAt - d.startedAt) / 1000)
+        : (d.durationSeconds ?? null);
     const res = await c.env.DB.prepare(
       `INSERT OR IGNORE INTO incidents (
          id, monitor_id, status, title, root_cause, started_at, resolved_at,
          duration_seconds, public_message, public, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+       ) VALUES (?, ?, 'resolved', ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
     )
       .bind(
         d.id,
         monitorId,
-        d.status,
         d.title ?? null,
         d.rootCause ?? null,
         d.startedAt,
-        d.resolvedAt ?? null,
-        d.durationSeconds ?? null,
+        resolvedAt,
+        durationSeconds,
         d.publicMessage ?? null,
         importNow,
         importNow,

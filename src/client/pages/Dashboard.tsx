@@ -196,7 +196,7 @@ export default function Dashboard() {
             description={
               hosted
                 ? "Add a website, API, port, DNS record, domain or cron heartbeat, and OpenPing checks it right away, then as often as you choose."
-                : "Add a website, API, port, DNS record, domain or cron heartbeat, and OpenPing checks it on the next run, every 12 minutes."
+                : "Add a website, API, port, DNS record, domain or cron heartbeat, and OpenPing checks it right away, then every 12 minutes."
             }
             action={
               <Link to="/monitors/new" className={accentButton}>

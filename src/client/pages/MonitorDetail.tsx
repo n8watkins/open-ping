@@ -178,6 +178,12 @@ function readMeta(meta: unknown): SampleMeta {
   return out;
 }
 
+/** The HTTP methods a heartbeat accepts, for its hint: POST unless the monitor says otherwise. */
+function pingMethods(config: unknown): string {
+  const accepted = (config as { acceptedMethods?: unknown } | null)?.acceptedMethods;
+  return Array.isArray(accepted) && accepted.length > 0 ? accepted.join(" or ") : "POST";
+}
+
 const btn =
   "inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface-2 px-3 py-2 text-sm font-medium text-ink transition-colors hover:border-ink-faint/40 hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50";
 const btnDanger =
@@ -546,7 +552,7 @@ export default function MonitorDetail() {
               </button>
             </div>
             <div className="mt-2 text-xs text-ink-faint">
-              Expected every {formatDuration(monitor.intervalSeconds)} · grace{" "}
+              Send a {pingMethods(monitor.config)} request to it from your job · expected every {formatDuration(monitor.intervalSeconds)} · grace{" "}
               {formatDuration(monitor.graceSeconds ?? 0)}
             </div>
           </div>
