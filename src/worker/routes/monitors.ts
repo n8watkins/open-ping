@@ -127,6 +127,32 @@ export function mergeMonitorPatch(
   };
 }
 
+/**
+ * The issue to refuse a write with when `notify.channels` names a channel that
+ * doesn't exist (a typo would otherwise drop that channel's alerts unnoticed).
+ * Ids the monitor already had are let through, so one whose channel was deleted
+ * since can still be edited.
+ */
+async function unknownChannelIssues(
+  env: Env,
+  input: CreateMonitorInput,
+  existing?: MonitorRecord,
+): Promise<z.core.$ZodIssue[]> {
+  const kept = new Set(["push", ...(existing?.notify?.channels ?? [])]);
+  const added = input.notify.channels.filter((id) => !kept.has(id));
+  if (!added.length) return [];
+  const { results } = await env.DB.prepare("SELECT id FROM notification_channels").all<{ id: string }>();
+  const known = new Set(results.map((r) => r.id));
+  return added
+    .filter((id) => !known.has(id))
+    .map((id) => ({
+      code: "custom" as const,
+      path: ["notify", "channels"],
+      message: `No alert channel has the id ${id}`,
+      input: id,
+    }));
+}
+
 /** Outcome of a monitor write, mapped to a response by each caller. */
 export type MonitorWriteResult =
   | { ok: true; monitor: MonitorRecord }
@@ -152,6 +178,8 @@ export async function createMonitorFromBody(
   if (!parsed.success) {
     return { ok: false, status: 400, error: "validation", issues: parsed.error.issues };
   }
+  const unknown = await unknownChannelIssues(env, parsed.data);
+  if (unknown.length) return { ok: false, status: 400, error: "validation", issues: unknown };
   const input = withCheckInterval(parsed.data, plan);
   const refused =
     intervalLimit(plan, input) ?? (await monitorLimit(env, plan)) ?? (await fastMonitorLimit(env, plan, input));
@@ -214,6 +242,8 @@ export async function replaceMonitor(
   if (existing.type !== parsed.data.type) {
     return { ok: false, status: 400, error: "type_immutable" };
   }
+  const unknown = await unknownChannelIssues(env, parsed.data, existing);
+  if (unknown.length) return { ok: false, status: 400, error: "validation", issues: unknown };
   const input = withCheckInterval(parsed.data, plan, existing);
   const refused = await intervalChangeLimit(env, plan, existing, input);
   if (refused) return refused;
@@ -242,6 +272,8 @@ export async function patchMonitor(
   if (!parsed.success) {
     return { ok: false, status: 400, error: "validation", issues: parsed.error.issues };
   }
+  const unknown = await unknownChannelIssues(env, parsed.data, existing);
+  if (unknown.length) return { ok: false, status: 400, error: "validation", issues: unknown };
   const input = withCheckInterval(parsed.data, plan, existing);
   const refused = await intervalChangeLimit(env, plan, existing, input);
   if (refused) return refused;

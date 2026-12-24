@@ -489,9 +489,16 @@ data.post("/import", async (c) => {
   // monitor's id in this instance. Incidents whose monitor wasn't imported are
   // skipped (no dangling foreign key). `INSERT OR IGNORE` keeps re-import
   // idempotent (a colliding incident id is skipped). Restored rows are non-public.
+  //
+  // One still open in the backup is stored as resolved when the backup was
+  // taken: nothing here is checking that outage, and an open incident would
+  // swallow the monitor's next real one (no alert for an incident already open).
+  // If the monitor is still down, its next check opens and alerts a new one.
   let importedIncidents = 0;
   let skippedIncidents = 0;
   const importNow = Date.now();
+  const exportedAt = (raw as { exportedAt?: unknown }).exportedAt;
+  const backupAt = typeof exportedAt === "number" ? Math.min(exportedAt, importNow) : importNow;
   for (const inc of backup.incidents) {
     const parsed = incidentImportSchema.safeParse(inc);
     if (!parsed.success) {
@@ -504,21 +511,26 @@ data.post("/import", async (c) => {
       skippedIncidents++; // its monitor wasn't imported into this instance
       continue;
     }
+    const resolvedAt =
+      d.status === "open" ? Math.max(backupAt, d.startedAt) : (d.resolvedAt ?? null);
+    const durationSeconds =
+      d.status === "open" && resolvedAt !== null
+        ? Math.round((resolvedAt - d.startedAt) / 1000)
+        : (d.durationSeconds ?? null);
     const res = await c.env.DB.prepare(
       `INSERT OR IGNORE INTO incidents (
          id, monitor_id, status, title, root_cause, started_at, resolved_at,
          duration_seconds, public_message, public, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+       ) VALUES (?, ?, 'resolved', ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
     )
       .bind(
         d.id,
         monitorId,
-        d.status,
         d.title ?? null,
         d.rootCause ?? null,
         d.startedAt,
-        d.resolvedAt ?? null,
-        d.durationSeconds ?? null,
+        resolvedAt,
+        durationSeconds,
         d.publicMessage ?? null,
         importNow,
         importNow,

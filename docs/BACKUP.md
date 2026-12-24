@@ -76,6 +76,8 @@ Import behaves as follows:
 - Monitor-scoped maintenance references are remapped to restored or reused monitors.
 - A monitor-scoped maintenance window is skipped when none of its target monitors survive the import.
 - The response reports imported and skipped maintenance counts.
+- An incident that was still open in the backup is imported as resolved at the time of the export. If the monitor is still down, its next check opens a new incident and alerts.
+- A monitor limited to channels this install doesn't have alerts every enabled channel until you choose its channels again.
 
 ### Capture restored heartbeat tokens
 

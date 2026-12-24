@@ -184,8 +184,16 @@ An incident update looks like this:
 Each alert is queued once per channel, keyed by its event, its incident (or update) and the channel.
 A delivery that failed is retried, so a receiver that took a request but answered with an error can get it again; drop duplicates by `update.id`, or by `incidentId` and `event` (for a grouped alert, those of each of `group.monitors`).
 
+## Limiting a monitor to chosen channels
+
+A monitor alerts every enabled channel unless its `notify.channels` lists channel ids (`op monitors ... --channels id1,id2`, the API or MCP).
+An id that doesn't exist is refused when you save the monitor.
+If every channel a monitor was limited to is later deleted, or is missing after a restore, the monitor alerts every enabled channel again, so an outage is never silent.
+A channel that is only turned off still counts: a monitor limited to it stays quiet until you turn it back on.
+
 ## Backups
 
 The JSON export (`/api/data/export`) does not include notification channels of any type, so it never contains a webhook URL, signing secret or bot token.
 After restoring into a new install, add the channels again and re-select them on monitors that were limited to chosen channels.
+Until you do, those monitors alert every enabled channel, as described in [Limiting a monitor to chosen channels](#limiting-a-monitor-to-chosen-channels).
 A full D1 export does contain them, encrypted; see [Backup and restore](./BACKUP.md).
