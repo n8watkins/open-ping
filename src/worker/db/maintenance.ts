@@ -111,23 +111,26 @@ export async function getMaintenanceWindow(
   return row ? rowToMaintenance(row) : null;
 }
 
-export async function createMaintenanceWindow(
+export interface CreateMaintenanceInput {
+  title?: string | null;
+  scope: "global" | "monitors";
+  monitorIds?: string[] | null;
+  startsAt: number;
+  endsAt: number;
+  recurrence?: Recurrence | null;
+  publicMessage?: string | null;
+  privateNotes?: string | null;
+}
+
+/** The write that creates a maintenance window, for a caller that batches it. */
+export function createMaintenanceStatement(
   env: Env,
-  input: {
-    title?: string | null;
-    scope: "global" | "monitors";
-    monitorIds?: string[] | null;
-    startsAt: number;
-    endsAt: number;
-    recurrence?: Recurrence | null;
-    publicMessage?: string | null;
-    privateNotes?: string | null;
-  },
-): Promise<MaintenanceWindow> {
+  input: CreateMaintenanceInput,
+): { id: string; statement: D1PreparedStatement } {
   const id = newId("mw");
   const now = Date.now();
 
-  await env.DB.prepare(
+  const statement = env.DB.prepare(
     `INSERT INTO maintenance_windows (
        id, title, scope, monitor_ids, starts_at, ends_at, recurrence,
        public_message, private_notes, created_at, updated_at
@@ -145,8 +148,16 @@ export async function createMaintenanceWindow(
       input.privateNotes ?? null,
       now,
       now,
-    )
-    .run();
+    );
+  return { id, statement };
+}
+
+export async function createMaintenanceWindow(
+  env: Env,
+  input: CreateMaintenanceInput,
+): Promise<MaintenanceWindow> {
+  const { id, statement } = createMaintenanceStatement(env, input);
+  await statement.run();
 
   const created = await getMaintenanceWindow(env, id);
   if (!created) {

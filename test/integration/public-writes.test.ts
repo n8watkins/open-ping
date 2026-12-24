@@ -67,7 +67,10 @@ beforeAll(async () => {
   // The signing key is made once per install; from then on nothing is written.
   await signState(env as Env, "warm-up", null, 1000);
 });
-beforeEach(() => {
+beforeEach(async () => {
+  // The limits count by the clock's minute: a test that runs into the next one would see them start over.
+  const left = 60_000 - (Date.now() % 60_000);
+  if (left < 4_000) await new Promise((next) => setTimeout(next, left));
   writes = [];
   vi.stubGlobal("fetch", async () => new Response("ok"));
 });
@@ -163,5 +166,31 @@ describe("GitHub sign-in state", () => {
     const res = await call("/api/settings", "198.51.100.92", undefined, { authorization: "Bearer integration-api-token" });
     expect(res.status).toBe(200);
     expect(await res.text()).not.toContain("signin_state_key");
+  });
+});
+
+describe("the setup wizard's token", () => {
+  beforeAll(async () => {
+    await env.DB.prepare("UPDATE settings SET value = 'false' WHERE key = 'setup_complete'").run();
+  });
+  const open = (ip: string, token?: string) =>
+    call("/api/setup/state", ip, undefined, token === undefined ? {} : { "x-setup-token": token });
+
+  it("can't be guessed without end: past the limit, not even the right one gets in", async () => {
+    const guesses = new Set<number>();
+    for (let i = 0; i < 60; i++) guesses.add((await open("198.51.100.95", `guess-${i}`)).status);
+    expect([...guesses]).toEqual([403]);
+    const right = await open("198.51.100.95", "a-setup-token");
+    expect(right.status).toBe(429);
+    expect(right.headers.get("retry-after")).toBe("60");
+    expect(await right.json()).toEqual({ error: "rate_limited" });
+    // It holds up nobody else, and no guess costs a write.
+    expect((await open("198.51.100.96", "a-setup-token")).status).toBe(200);
+    expect(writes).toEqual([]);
+  });
+
+  it("isn't tried by opening the wizard without one", async () => {
+    for (let i = 0; i < 70; i++) expect((await open("198.51.100.97")).status).toBe(403);
+    expect((await open("198.51.100.97", "a-setup-token")).status).toBe(200);
   });
 });

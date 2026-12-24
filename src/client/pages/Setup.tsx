@@ -69,6 +69,8 @@ function timezones(): string[] {
   return ["UTC", "America/New_York", "America/Los_Angeles", "Europe/London"];
 }
 
+const TOO_MANY_ATTEMPTS = "Too many attempts. Give it a minute and try again.";
+
 /**
  * /setup: the first-run wizard. On OpenPing Hosted the platform sets the
  * install up, so the page says so instead (the API refuses the wizard too).
@@ -109,6 +111,7 @@ function saveError(cause: unknown): string {
   const field = issues?.map((issue) => String(issue.path?.at(-1) ?? "")).find((name) => FIELD_ERRORS[name]);
   if (field) return FIELD_ERRORS[field]!;
   if (cause.message === "setup_locked") return "Setup is already finished. Sign in to change anything.";
+  if (cause.message === "rate_limited") return TOO_MANY_ATTEMPTS;
   return `Could not save (${cause.message}). Reload the page and try again.`;
 }
 
@@ -169,7 +172,9 @@ function SetupWizard() {
             ? "That setup token is not valid."
             : code === "setup_token_not_configured"
               ? "SETUP_TOKEN is not configured on this deployment."
-              : "Could not load setup state.",
+              : code === "rate_limited"
+                ? TOO_MANY_ATTEMPTS
+                : "Could not load setup state.",
         );
       } finally {
         setLoading(false);
@@ -272,7 +277,9 @@ function SetupWizard() {
             ? "Select a timezone before finishing."
             : code === "master_key_required"
               ? "Configure a valid 32-byte MASTER_KEY before finishing setup."
-              : "Could not complete setup.",
+              : code === "rate_limited"
+                ? TOO_MANY_ATTEMPTS
+                : "Could not complete setup.",
       );
     } finally {
       setSaving(false);

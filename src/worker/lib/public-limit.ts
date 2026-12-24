@@ -1,8 +1,9 @@
-import type { Env } from "../types";
+import type { Context } from "hono";
+import type { AppEnv, Env } from "../types";
 
 /**
  * Rate limits for the routes anyone can call without signing in: "Is it
- * down?" and the start of every sign-in.
+ * down?", the start of every sign-in, and guesses at the SETUP_TOKEN.
  *
  * These must never write to D1. The Workers Free plan allows 100,000 rows
  * written a day, and past that monitoring stops, so a limiter that counts in
@@ -86,4 +87,16 @@ export async function allowPublicCaller(
     (await allowPublic(env, `${scope}:ip:${callerKey(ip)}`, perCaller)) &&
     (await allowPublic(env, `${scope}:global`, overall))
   );
+}
+
+/** The same for a JSON route: the `429` to answer with, or null to go on. */
+export async function refusePublicCaller(
+  c: Context<AppEnv>,
+  scope: string,
+  perCaller: number,
+  overall: number,
+): Promise<Response | null> {
+  if (await allowPublicCaller(c.env, scope, c.req.header("cf-connecting-ip"), perCaller, overall)) return null;
+  c.header("Retry-After", String(PUBLIC_LIMIT_RETRY_SECONDS));
+  return c.json({ error: "rate_limited" }, 429);
 }

@@ -49,6 +49,7 @@ import {
   listMonitorUptime,
   patchMonitor,
   presentCreatedMonitor,
+  redactMonitorForToken,
   type MonitorWriteResult,
 } from "../routes/monitors";
 import {
@@ -58,7 +59,6 @@ import {
   iso,
   ok,
   pct,
-  redactMonitorForMcp,
   type ToolResult,
 } from "./format";
 
@@ -376,7 +376,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         zone(),
       ]);
       if (!m) return fail("No monitor has that id. Call list_monitors to find it.");
-      const monitor = await withInterval(env, ctx.plan, redactMonitorForMcp(m));
+      const monitor = await withInterval(env, ctx.plan, redactMonitorForToken(m));
       const text = [
         `${m.name} [${m.id}] ${m.type}, ${m.paused ? "paused" : (state?.state ?? "unknown")}, ${m.enabled ? "enabled" : "disabled"}, ${scheduleSummary(m)}.`,
         ...(m.type === "heartbeat" ? [] : [`${checkedEveryText(monitor.effectiveIntervalSeconds, monitor.intervalReason)}.`]),
@@ -684,9 +684,8 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       if (!r.ok) return writeFailure(r);
       ctx.usageChanged?.();
       const tz = await zone();
-      const created = presentCreatedMonitor(r.monitor);
-      const monitor = { ...redactMonitorForMcp(r.monitor), heartbeatToken: created.heartbeatToken };
-      const pingUrl = created.heartbeatToken ? `${ctx.origin}/hb/${created.heartbeatToken}` : null;
+      const monitor = presentCreatedMonitor(r.monitor, redactMonitorForToken(r.monitor));
+      const pingUrl = monitor.heartbeatToken ? `${ctx.origin}/hb/${monitor.heartbeatToken}` : null;
       const text =
         `Created ${monitor.type} monitor "${monitor.name}" [${monitor.id}], ${scheduleSummary(r.monitor)}. ` +
         (monitor.type === "heartbeat"
@@ -706,7 +705,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Update monitor",
       description:
-        "Change some of a monitor's settings; fields you leave out keep their value. config and public are merged key by key (set a config key to null to remove it); schedule, notify and assertions are replaced whole. Stored credentials are kept unless you send new ones. The type cannot change.",
+        "Change some of a monitor's settings; fields you leave out keep their value. config and public are merged key by key (set a config key to null to remove it); schedule, notify and assertions are replaced whole. Stored credentials are kept unless you send new ones, except when url moves to another site (scheme, host or port): then send the password or token, header values and body again, or remove them (auth {\"type\":\"none\"}, headers [], body null). The type cannot change.",
       inputSchema: z.object({
         id: monitorId,
         ...monitorFields,
@@ -715,12 +714,12 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       annotations: { ...WRITE, idempotentHint: true },
     },
     async ({ id, ...patch }) => {
-      const r = await patchMonitor(env, id, patch, ctx.plan);
+      const r = await patchMonitor(env, id, patch, { plan: ctx.plan, viaToken: true });
       if (!r.ok) return writeFailure(r);
       // An interval change can make it fast or not: the platform counts those.
       if (patch.intervalSeconds !== undefined) ctx.usageChanged?.();
       const tz = await zone();
-      return ok(`Updated "${r.monitor.name}" [${r.monitor.id}].`, { monitor: redactMonitorForMcp(r.monitor) }, tz);
+      return ok(`Updated "${r.monitor.name}" [${r.monitor.id}].`, { monitor: redactMonitorForToken(r.monitor) }, tz);
     },
   );
 
@@ -738,7 +737,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       async ({ id }) => {
         const m = await setPaused(env, id, paused);
         if (!m) return fail("No monitor has that id. Call list_monitors to find it.");
-        return ok(`${paused ? "Paused" : "Resumed"} "${m.name}" [${m.id}].`, { monitor: redactMonitorForMcp(m) }, await zone());
+        return ok(`${paused ? "Paused" : "Resumed"} "${m.name}" [${m.id}].`, { monitor: redactMonitorForToken(m) }, await zone());
       },
     );
   }

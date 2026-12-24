@@ -5,6 +5,7 @@ import {
   monitorPatchSchema,
   presentCreatedMonitor,
   redactMonitor,
+  redactMonitorForToken,
 } from "./monitors";
 
 function heartbeatMonitor(): MonitorRecord {
@@ -53,6 +54,27 @@ describe("heartbeat token presentation", () => {
 
     expect(presented.heartbeatToken).toBe("raw-ingestion-token");
     expect("secret" in presented.config && presented.config.secret).toBe("");
+  });
+
+  it("shows header values and the body to the owner's browser, never to an API token", () => {
+    const http: MonitorRecord = {
+      ...heartbeatMonitor(),
+      type: "http",
+      heartbeatToken: null,
+      config: {
+        url: "https://example.com/",
+        headers: [{ name: "X-Api-Key", value: "k-123" }],
+        body: "b-456",
+        auth: { type: "bearer", token: "t-789" },
+      } as MonitorRecord["config"],
+    };
+    const owner = JSON.stringify(redactMonitor(http));
+    expect(owner).toContain("k-123");
+    expect(owner).toContain("b-456");
+    expect(owner).not.toContain("t-789");
+    const token = JSON.stringify(redactMonitorForToken(http));
+    expect(token).not.toMatch(/k-123|b-456|t-789/);
+    expect(token).toContain('"bodySet":true');
   });
 });
 

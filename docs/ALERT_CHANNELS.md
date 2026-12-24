@@ -66,7 +66,7 @@ A channel that fails is tried once per run, and the others' alerts go first, so 
 If a monitor recovers before its "down" alert could be sent, only the recovery is sent, never "down" after "recovered".
 A run marks the alerts it is about to send, so an overlapping run can't send them twice; if a run is cut off in the middle, they go out about 16 minutes later.
 When a provider rate-limits OpenPing (HTTP 429), the next attempt waits at least as long as it asked: Slack's, Teams' and Discord's `Retry-After` header, or Telegram's `retry_after`.
-The channel's row in **Alerts** shows the last error, for example `slack_error: no_service` or `telegram_error: Bad Request: chat not found`.
+The channel's row in **Alerts** shows the last error, for example `slack_error: no_service` or `telegram_error: Bad Request: chat not found`, without the webhook URL or bot token if the answer repeated it.
 
 ## Slack
 
@@ -135,9 +135,15 @@ Sources, checked on 2026-10-28: [Bot API: sendMessage](https://core.telegram.org
 Create a webhook in the Discord channel's **Integrations** settings and paste its URL.
 Alerts are embeds coloured like the other chat channels.
 
+OpenPing accepts `https://discord.com/api/webhooks/<id>/<token>`, with or without an API version (`/api/v10/...`) and a query such as `?thread_id=...`, and the same on `discordapp.com` and on the `canary.` and `ptb.` hosts of both.
+For a relay or another service that takes Discord's format, use a generic webhook if it can read [OpenPing's payload](#webhook); a Discord channel saved with such an address before this check existed keeps working.
+
+Sources, checked on 2026-12-24: [API reference](https://docs.discord.com/developers/reference#base-url) (base URL and versions), [Execute webhook](https://docs.discord.com/developers/resources/webhook#execute-webhook) (path and query).
+
 ## Webhook
 
 Any https URL that does not point at a private, loopback or link-local address.
+Use the receiver's final address: a redirect with `307` or `308` is followed, at most 3 times and only to another such URL, and any other redirect is a failed delivery (`webhook_error: redirect_not_followed`), because it would lose the alert.
 With a signing secret, each request carries `X-OpenPing-Timestamp` and `X-OpenPing-Signature: sha256=<HMAC-SHA256 of "<timestamp>.<body>">`.
 The body is the notification payload as JSON, posted with `Content-Type: application/json`:
 

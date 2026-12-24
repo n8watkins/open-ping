@@ -19,11 +19,12 @@ import {
 import {
   getOrCreateUserHandle,
   insertPasskey,
+  insertRecoveryPasskey,
   listPasskeys,
   parseTransports,
   type PasskeyRow,
 } from "../db/passkeys";
-import { ensureSetupTokenSpendRecorded } from "../db/setup";
+import { ensureSetupTokenSpendRecorded, isSetupTokenUnspent } from "../db/setup";
 
 /**
  * The server half of the passkey ceremonies, shared by Settings
@@ -328,15 +329,22 @@ export async function finishRegistration(
     if (e instanceof WebAuthnError) throw new CeremonyError("passkey_invalid", 400, e.code);
     throw e;
   }
-  // Before the first passkey exists, pin down which SETUP_TOKEN is already
-  // spent, so recovery later needs a new one (db/setup.ts).
-  if (via !== "recovery") await ensureSetupTokenSpendRecorded(c.env);
-  const transports = (credential.response.transports ?? []).filter((t) => KNOWN_TRANSPORTS.has(t));
-  const row = await insertPasskey(c.env, verified, {
+  const meta = {
     name: data.name ?? "Passkey",
     rpId: data.rpId,
-    transports,
-  });
+    transports: (credential.response.transports ?? []).filter((t) => KNOWN_TRANSPORTS.has(t)),
+  };
+  if (via === "recovery") {
+    const row = await insertRecoveryPasskey(c.env, verified, meta);
+    if (row) return row;
+    // Another recovery may have used the token since this request checked it.
+    if (!(await isSetupTokenUnspent(c.env))) throw new CeremonyError("setup_token_spent", 403);
+    throw new CeremonyError("passkey_exists", 409);
+  }
+  // Before the first passkey exists, pin down which SETUP_TOKEN is already
+  // spent, so recovery later needs a new one (db/setup.ts).
+  await ensureSetupTokenSpendRecorded(c.env);
+  const row = await insertPasskey(c.env, verified, meta);
   if (!row) throw new CeremonyError("passkey_exists", 409);
   return row;
 }

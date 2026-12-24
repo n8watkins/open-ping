@@ -90,6 +90,7 @@ describe("a target that can never be checked", () => {
       { type: "http", config: { url: "http://192.168.1.10/" } },
       { type: "http", config: { url: "https://user:pass@example.com/" } },
       { type: "tcp", config: { host: "127.1", port: 5432 } },
+      { type: "tcp", config: { host: "0:0:0:0:0:ffff:10.0.0.1", port: 5432 } },
       { type: "cert", config: { host: "nas.lan" } },
     ]) {
       const res = await create(body);

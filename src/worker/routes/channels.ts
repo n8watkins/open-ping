@@ -18,6 +18,7 @@ import { deliverToChannel } from "../notifications/dispatcher";
 import { buildTestPayload } from "../notifications/payload";
 import { getSetting } from "../db/settings";
 import {
+  checkDiscordWebhookUrl,
   checkSlackWebhookUrl,
   checkTeamsWebhookUrl,
   checkTelegramBotToken,
@@ -56,7 +57,7 @@ const MAX_URL = 2048;
 const MAX_SECRET = 1024;
 const MAX_EMAIL = 320; // RFC 5321 forward/reverse path length
 
-/** A length-bounded https URL (Discord + webhook endpoints are always https). */
+/** A length-bounded https URL (webhook endpoints are always https). */
 const httpsUrl = z
   .string()
   .max(MAX_URL)
@@ -80,6 +81,7 @@ const checked = (check: (raw: string) => TargetCheck) =>
     })
     .transform((value) => value.trim());
 
+const discordUrl = checked(checkDiscordWebhookUrl);
 const slackUrl = checked(checkSlackWebhookUrl);
 const teamsUrl = checked(checkTeamsWebhookUrl);
 const telegramBotToken = checked(checkTelegramBotToken);
@@ -100,7 +102,7 @@ const channelCreateSchema = z.discriminatedUnion("type", [
     type: z.literal("discord"),
     name: nameField,
     enabled: z.boolean().optional(),
-    config: z.object({ url: httpsUrl }).passthrough(),
+    config: z.object({ url: discordUrl }).passthrough(),
     events: eventsSchema.optional(),
   }),
   z.object({
@@ -144,9 +146,8 @@ const channelCreateSchema = z.discriminatedUnion("type", [
 
 // Update: `type` is not in the body (it comes from the stored record) and secret
 // config fields arrive blanked ("") to be merged back by the data layer - so the
-// Discord and generic webhook URLs may legitimately be empty here. The config
-// is validated against the channel's actual type in the handler
-// (updateConfigSchemas).
+// webhook URLs may legitimately be empty here. The config is validated against
+// the channel's actual type in the handler (updateConfigSchemas).
 const channelUpdateSchema = z.object({
   name: nameField,
   enabled: z.boolean().optional(),
@@ -154,21 +155,21 @@ const channelUpdateSchema = z.object({
   events: eventsSchema.optional(),
 });
 
-/** Allow a blanked secret ("") OR a valid https URL (redact-then-resubmit flow). */
-const secretUrl = z.union([z.literal(""), httpsUrl]);
+/** Allow a blanked secret ("") OR a valid URL (redact-then-resubmit flow). */
+const orBlank = <T extends z.ZodTypeAny>(url: T) => z.union([z.literal(""), url]);
 
 /** Per-type config validators for UPDATE (secret fields may be blank). */
 const updateConfigSchemas: Record<string, z.ZodTypeAny> = {
-  discord: z.object({ url: secretUrl }).passthrough(),
-  slack: z.object({ url: z.union([z.literal(""), slackUrl]) }).passthrough(),
-  teams: z.object({ url: z.union([z.literal(""), teamsUrl]) }).passthrough(),
+  discord: z.object({ url: orBlank(discordUrl) }).passthrough(),
+  slack: z.object({ url: orBlank(slackUrl) }).passthrough(),
+  teams: z.object({ url: orBlank(teamsUrl) }).passthrough(),
   telegram: z
     .object({
-      botToken: z.union([z.literal(""), telegramBotToken]).optional(),
+      botToken: orBlank(telegramBotToken).optional(),
       chatId: telegramChatId,
     })
     .passthrough(),
-  webhook: z.object({ url: secretUrl, secret: optionalSecret }).passthrough(),
+  webhook: z.object({ url: orBlank(httpsUrl), secret: optionalSecret }).passthrough(),
   email: z.object({ to: emailAddr, from: emailAddr.optional() }).passthrough(),
 };
 

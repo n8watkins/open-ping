@@ -402,6 +402,44 @@ describe("passkeys", () => {
     expect(await reuse.json()).toEqual({ error: "setup_token_spent" });
   });
 
+  /** The first half of a recovery: a browser with a challenge, ready to send its new passkey. */
+  async function startRecovery(ip: string, token: string, auth: SoftAuthenticator) {
+    const browser = new Browser(ip);
+    const init = { method: "POST", headers: { "x-setup-token": token }, target: envWith(token) };
+    const optRes = await browser.fetch("/api/auth/passkeys/recover/options", { ...init, json: { name: ip } });
+    expect(optRes.status).toBe(200);
+    const { options } = await optRes.json<{ options: Options }>();
+    const json = { credential: await auth.register(options, ORIGIN) };
+    return { browser, finish: () => browser.fetch("/api/auth/passkeys/recover/verify", { ...init, json }) };
+  }
+  const passkeyCount = async () =>
+    (await env.DB.prepare("SELECT COUNT(*) AS n FROM passkeys").first<{ n: number }>())!.n;
+
+  it("lets only one of two recoveries at the same moment use a SETUP_TOKEN", async () => {
+    const token = `race-${crypto.randomUUID()}`;
+    const before = await passkeyCount();
+    const both = [
+      await startRecovery("198.51.100.21", token, await SoftAuthenticator.create()),
+      await startRecovery("198.51.100.22", token, await SoftAuthenticator.create()),
+    ];
+    const results = await Promise.all(both.map((r) => r.finish()));
+    expect(results.map((r) => r.status).sort()).toEqual([201, 403]);
+    expect(await results.find((r) => r.status === 403)!.json()).toEqual({ error: "setup_token_spent" });
+
+    expect(await passkeyCount()).toBe(before + 1);
+    expect(both.map((r) => r.browser.cookies.has("op_session")).sort()).toEqual([false, true]);
+  });
+
+  it("keeps a SETUP_TOKEN usable after a recovery that added nothing", async () => {
+    const token = `retry-${crypto.randomUUID()}`;
+    const known = await (await startRecovery("198.51.100.23", token, laptop)).finish();
+    expect(known.status).toBe(409);
+    expect(await known.json()).toEqual({ error: "passkey_exists" });
+
+    const retry = await (await startRecovery("198.51.100.24", token, await SoftAuthenticator.create())).finish();
+    expect(retry.status).toBe(201);
+  });
+
   it("signs out everywhere, whatever the sign-in method", async () => {
     const a = new Browser("198.51.100.13");
     const b = new Browser("198.51.100.14");

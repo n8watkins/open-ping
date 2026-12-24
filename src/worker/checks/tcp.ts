@@ -23,9 +23,8 @@ export async function runTcpCheck(config: TcpConfig): Promise<ProbeResult> {
   try {
     hostForCheck = new URL(`http://${config.host}`).hostname;
   } catch {
-    // Not URL-parseable (e.g. a bare uncompressed IPv6): fall back to the raw
-    // host - assertSafeHost still blocks the compressed loopback/private forms,
-    // and the cloudflare:sockets runtime blocks internal destinations regardless.
+    // Not URL-parseable, such as an IPv6 address without brackets:
+    // assertSafeHost reads those itself, in any spelling.
   }
   const hostCheck = assertSafeHost(hostForCheck);
   if (!hostCheck.ok) {

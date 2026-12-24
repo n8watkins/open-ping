@@ -1,6 +1,7 @@
 import type { Env } from "../types";
-import { newId, randomToken } from "../lib/ids";
+import { newId, randomToken, sha256hex } from "../lib/ids";
 import { getSetting } from "./settings";
+import { SPENT_KEY } from "./setup";
 import type { VerifiedRegistration } from "../lib/webauthn";
 
 /** A row in the `passkeys` table (migration 0015). */
@@ -70,13 +71,14 @@ export async function getPasskey(env: Env, id: string): Promise<PasskeyRow | nul
   return env.DB.prepare("SELECT * FROM passkeys WHERE id = ?").bind(id).first<PasskeyRow>();
 }
 
-/** Store a verified registration. Returns null when the credential is already registered. */
-export async function insertPasskey(
-  env: Env,
-  reg: VerifiedRegistration,
-  meta: { name: string; rpId: string; transports: string[] },
-): Promise<PasskeyRow | null> {
-  const row: PasskeyRow = {
+interface PasskeyMeta {
+  name: string;
+  rpId: string;
+  transports: string[];
+}
+
+function newPasskeyRow(reg: VerifiedRegistration, meta: PasskeyMeta): PasskeyRow {
+  return {
     id: newId("pk"),
     credential_id: reg.credentialId,
     public_key: reg.publicKey,
@@ -91,29 +93,74 @@ export async function insertPasskey(
     created_at: Date.now(),
     last_used_at: null,
   };
-  const res = await env.DB.prepare(
+}
+
+/** The write that stores `row`, unless its credential is already registered or `onlyIf` doesn't hold. */
+function insertPasskeyStatement(
+  env: Env,
+  row: PasskeyRow,
+  onlyIf: { sql: string; binds: string[] } = { sql: "true", binds: [] },
+): D1PreparedStatement {
+  return env.DB.prepare(
     `INSERT INTO passkeys
        (id, credential_id, public_key, alg, sign_count, transports, aaguid,
         backup_eligible, backup_state, rp_id, name, created_at, last_used_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL WHERE ${onlyIf.sql}
      ON CONFLICT(credential_id) DO NOTHING`,
-  )
-    .bind(
-      row.id,
-      row.credential_id,
-      row.public_key,
-      row.alg,
-      row.sign_count,
-      row.transports,
-      row.aaguid,
-      row.backup_eligible,
-      row.backup_state,
-      row.rp_id,
-      row.name,
-      row.created_at,
-    )
-    .run();
+  ).bind(
+    row.id,
+    row.credential_id,
+    row.public_key,
+    row.alg,
+    row.sign_count,
+    row.transports,
+    row.aaguid,
+    row.backup_eligible,
+    row.backup_state,
+    row.rp_id,
+    row.name,
+    row.created_at,
+    ...onlyIf.binds,
+  );
+}
+
+/** Store a verified registration. Returns null when the credential is already registered. */
+export async function insertPasskey(
+  env: Env,
+  reg: VerifiedRegistration,
+  meta: PasskeyMeta,
+): Promise<PasskeyRow | null> {
+  const row = newPasskeyRow(reg, meta);
+  const res = await insertPasskeyStatement(env, row).run();
   return res.meta.changes === 1 ? row : null;
+}
+
+/**
+ * Store a passkey added by recovery and spend the SETUP_TOKEN that allowed it
+ * (db/setup.ts), in one transaction. Of several requests with the same token
+ * only the first stores its passkey, and a token is never spent without one.
+ * Returns null when nothing was stored: the token is spent already, or the
+ * credential is already registered.
+ */
+export async function insertRecoveryPasskey(
+  env: Env,
+  reg: VerifiedRegistration,
+  meta: PasskeyMeta,
+): Promise<PasskeyRow | null> {
+  if (!env.SETUP_TOKEN) return null;
+  const row = newPasskeyRow(reg, meta);
+  const token = await sha256hex(env.SETUP_TOKEN);
+  const [inserted] = await env.DB.batch([
+    insertPasskeyStatement(env, row, {
+      sql: "EXISTS (SELECT 1 FROM settings WHERE key = ? AND value <> ?)",
+      binds: [SPENT_KEY, token],
+    }),
+    env.DB.prepare(
+      `UPDATE settings SET value = ?, updated_at = ?
+        WHERE key = ? AND EXISTS (SELECT 1 FROM passkeys WHERE id = ?)`,
+    ).bind(token, row.created_at, SPENT_KEY, row.id),
+  ]);
+  return inserted?.meta.changes === 1 ? row : null;
 }
 
 /**

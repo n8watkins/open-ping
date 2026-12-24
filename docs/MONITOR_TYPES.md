@@ -294,9 +294,9 @@ purely "the port accepted the connection."
 > SSRF guard that refuses loopback (`localhost`, `127.0.0.0/8`, `::1`),
 > `.local` / `.localhost` names, cloud-metadata endpoints
 > (`169.254.169.254`, `metadata.google.internal`), and private/reserved IP
-> ranges (RFC1918, link-local, etc.). The runtime independently blocks the same
-> internal destinations as defense-in-depth. TCP monitors are for **public**
-> services.
+> ranges (RFC1918, link-local, etc.), however the address is written. The runtime
+> independently blocks the same internal destinations as defense-in-depth. TCP
+> monitors are for **public** services.
 
 ---
 

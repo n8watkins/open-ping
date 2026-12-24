@@ -6,9 +6,9 @@ import { requireAuth } from "../middleware/auth";
 import { createSession, revokeAllSessions } from "../lib/sessions";
 import { afterSignInPath } from "./app-signin";
 import { appUrlFromEnv } from "../lib/app-origin";
-import { allowPublicCaller, PUBLIC_LIMIT_RETRY_SECONDS } from "../lib/public-limit";
+import { refusePublicCaller } from "../lib/public-limit";
 import { getAdminEmail, getAdminGithubLogin } from "../lib/admin";
-import { isSetupComplete, isSetupTokenUnspent, spendSetupToken } from "../db/setup";
+import { isSetupComplete, isSetupTokenUnspent } from "../db/setup";
 import {
   countPasskeys,
   deletePasskey,
@@ -73,18 +73,6 @@ export async function otherSignInMethods(
     github: !!env.GITHUB_CLIENT_ID && !!env.GITHUB_CLIENT_SECRET && !!(await getAdminGithubLogin(env)),
     email: emailConfigured(env) && !!(await getAdminEmail(env)),
   };
-}
-
-/** Per-minute per-IP and global limits, as the other public sign-in flows have. */
-async function limited(
-  c: Parameters<typeof ceremonyErrorResponse>[0],
-  scope: string,
-  perIp: number,
-  global: number,
-): Promise<Response | null> {
-  if (await allowPublicCaller(c.env, scope, c.req.header("cf-connecting-ip"), perIp, global)) return null;
-  c.header("Retry-After", String(PUBLIC_LIMIT_RETRY_SECONDS));
-  return c.json({ error: "rate_limited" }, 429);
 }
 
 // ---------------------------------------------------------------------------
@@ -153,7 +141,7 @@ passkeysAdmin.delete("/:id", async (c) => {
 // ---------------------------------------------------------------------------
 
 passkeyAuth.post("/login/options", async (c) => {
-  const blocked = await limited(c, "passkey", LOGIN_PER_IP_LIMIT, LOGIN_GLOBAL_LIMIT);
+  const blocked = await refusePublicCaller(c, "passkey", LOGIN_PER_IP_LIMIT, LOGIN_GLOBAL_LIMIT);
   if (blocked) return blocked;
   if ((await countPasskeys(c.env)) === 0) return c.json({ error: "no_passkeys" }, 404);
   const rp = await relyingParty(c);
@@ -162,7 +150,7 @@ passkeyAuth.post("/login/options", async (c) => {
 });
 
 passkeyAuth.post("/login/verify", async (c) => {
-  const blocked = await limited(c, "passkey", LOGIN_PER_IP_LIMIT, LOGIN_GLOBAL_LIMIT);
+  const blocked = await refusePublicCaller(c, "passkey", LOGIN_PER_IP_LIMIT, LOGIN_GLOBAL_LIMIT);
   if (blocked) return blocked;
   if (!originAllowed(c, await relyingParty(c))) return c.json({ error: "origin_mismatch" }, 403);
   const parsed = authenticationBody.safeParse(await c.req.json().catch(() => undefined));
@@ -210,7 +198,7 @@ passkeyAuth.post("/login/verify", async (c) => {
  * controls the Cloudflare account, which can change everything anyway.
  */
 async function guardRecovery(c: Parameters<typeof ceremonyErrorResponse>[0]): Promise<Response | null> {
-  const blocked = await limited(c, "passkey-recovery", RECOVERY_PER_IP_LIMIT, RECOVERY_GLOBAL_LIMIT);
+  const blocked = await refusePublicCaller(c, "passkey-recovery", RECOVERY_PER_IP_LIMIT, RECOVERY_GLOBAL_LIMIT);
   if (blocked) return blocked;
   if (!(await isSetupComplete(c.env))) return c.json({ error: "setup_incomplete" }, 409);
   if (!c.env.SETUP_TOKEN) return c.json({ error: "setup_token_not_configured" }, 503);
@@ -237,8 +225,8 @@ passkeyAuth.post("/recover/verify", async (c) => {
   const parsed = registrationBody.safeParse(await c.req.json().catch(() => undefined));
   if (!parsed.success) return c.json({ error: "validation", issues: parsed.error.issues }, 400);
   try {
+    // Stores the passkey and spends the token together, so only one request can.
     const row = await finishRegistration(c, "recovery", parsed.data.credential, null);
-    await spendSetupToken(c.env);
     // Registering it was this sign-in, so it counts as used.
     await recordPasskeyUse(c.env, row, row.sign_count, row.backup_state === 1);
     // Recovery means control of the account was in doubt: sign out every

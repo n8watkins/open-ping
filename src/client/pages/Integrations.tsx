@@ -44,6 +44,7 @@ import { PageTitle } from "../components/ui/PageTitle";
 import { formatRelativeTime } from "../lib/format";
 import { cn } from "../lib/cn";
 import {
+  checkDiscordWebhookUrl,
   checkSlackWebhookUrl,
   checkTeamsWebhookUrl,
   checkTelegramBotToken,
@@ -542,6 +543,7 @@ function ChannelForm({
   /** The same destination checks the server runs, for an instant answer. */
   function localProblem(): string | null {
     const u = url.trim();
+    if (type === "discord" && u) return targetMessage(checkDiscordWebhookUrl(u));
     if (type === "slack" && u) return targetMessage(checkSlackWebhookUrl(u));
     if (type === "teams" && u) return targetMessage(checkTeamsWebhookUrl(u));
     if (type === "telegram") {

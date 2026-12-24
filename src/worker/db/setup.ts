@@ -88,7 +88,7 @@ export async function resetSetup(env: Env): Promise<void> {
  * first passkey registration records whatever token is set then, and recovery
  * refuses until a new token is set after that.
  */
-const SPENT_KEY = "setup_token_spent_hash";
+export const SPENT_KEY = "setup_token_spent_hash";
 const NO_TOKEN = "none";
 
 /** Record the current SETUP_TOKEN (or its absence) as spent. */

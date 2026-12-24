@@ -1,19 +1,21 @@
-import { isTimeZone } from "../../shared/maintenance-schedule";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types";
-import { requireAuth } from "../middleware/auth";
+import { callerHasScope, insufficientScope, requireAuth } from "../middleware/auth";
 import { createMonitorSchema } from "../../shared/schemas";
 import type { CreateMonitorInput } from "../../shared/schemas";
 import {
-  createMonitor,
+  createMonitorStatements,
   listMonitors,
   type MonitorRecord,
 } from "../db/monitors";
 import {
-  createMaintenanceWindow,
+  createMaintenanceStatement,
   listMaintenanceWindows,
+  type MaintenanceWindow,
 } from "../db/maintenance";
+import { importIncidentsStatements, type ImportedIncident } from "../db/incidents";
+import { maintenanceCreateSchema } from "./maintenance";
 import { getExportableSettings } from "../db/settings";
 import {
   hostedPlan,
@@ -30,14 +32,17 @@ import {
  * Export produces a single JSON backup that NEVER contains secrets: monitor
  * configs are passed through `redactMonitorForExport` (auth credentials, request
  * bodies, header values and heartbeat secrets stripped, ingestion token dropped),
- * settings are filtered to non-secret keys, and incidents expose only the
- * public-safe columns (no internal error text or private notes).
+ * settings are filtered to non-secret keys, and incidents and maintenance
+ * windows leave out what is only for the owner (internal error text, private notes).
  *
  * Import is validation-first and preview-able: `validateImport` checks the
- * envelope and every monitor against `createMonitorSchema` without throwing, a
- * `dryRun` reports what *would* happen (including name collisions), and the real
- * import defaults to skipping monitors whose name already exists so a restore
- * can't silently overwrite live config. Secrets are never imported (they aren't
+ * envelope, its size and every monitor against `createMonitorSchema` without
+ * throwing, a `dryRun` reports what *would* happen (including name collisions),
+ * and the real import defaults to skipping monitors whose name already exists so
+ * a restore can't silently overwrite live config. Everything it adds is written
+ * in one transaction, so a failed import leaves nothing behind. An API token
+ * needs the edit permission of each kind of item in the backup too, or
+ * `backups:edit` would stand in for them. Secrets are never imported (they aren't
  * present in backups) and settings are intentionally not imported in v1.
  *
  * The redaction + validation helpers are kept PURE so they're unit-testable and
@@ -139,6 +144,11 @@ export function redactMonitorForExport(monitor: MonitorRecord): ExportedMonitor 
   };
 }
 
+/** A maintenance window as it appears in a backup: without the owner's private notes. */
+export function redactMaintenanceForExport({ privateNotes: _private, ...window }: MaintenanceWindow) {
+  return window;
+}
+
 /**
  * Defensive settings filter: drop any key starting with "vapid" or containing
  * "secret"/"key" (case-insensitive). `getExportableSettings` already excludes
@@ -163,15 +173,33 @@ function redactSettingsForExport(
 // Pure import validation.
 // ---------------------------------------------------------------------------
 
+/**
+ * The most items of each kind one import takes, so that it fits one request and
+ * a part of the free plan's 100,000 written rows a day: a monitor costs about 9
+ * rows, a window 3 and an incident 5, indexes included. A bigger backup goes in
+ * parts (docs/BACKUP.md).
+ */
+export const IMPORT_LIMITS = { monitors: 500, maintenance: 500, incidents: 5000 } as const;
+
+/** A valid monitor from a backup, with the id it has there: its incidents and maintenance refer to it. */
+export interface ImportedMonitor {
+  oldId: string | null;
+  /** Apart from `input`, because creating a monitor takes no such field. */
+  paused: boolean;
+  input: CreateMonitorInput;
+}
+
 export interface ImportValidation {
   ok: boolean;
   errors: string[];
   counts: { monitors: number; maintenance: number; incidents: number };
+  /** The VALID monitors, parsed. */
+  monitors: ImportedMonitor[];
 }
 
 /**
- * Resolve monitor ids from a backup to ids in the receiving installation.
- * Unknown ids are dropped so restored maintenance windows cannot point at
+ * Resolve monitor ids from a backup to ids in the receiving installation, each
+ * once. Unknown ids are dropped so restored maintenance windows cannot point at
  * monitors that do not exist in this database.
  */
 export function remapImportedMonitorIds(
@@ -179,26 +207,26 @@ export function remapImportedMonitorIds(
   monitorIdMap: ReadonlyMap<string, string>,
 ): string[] | null {
   if (monitorIds == null) return null;
-  return monitorIds.flatMap((id) => {
-    const mapped = monitorIdMap.get(id);
-    return mapped == null ? [] : [mapped];
-  });
+  const mapped = monitorIds.flatMap((id) => monitorIdMap.get(id) ?? []);
+  return [...new Set(mapped)];
 }
 
 /**
  * PURE. Validate a backup envelope without throwing. Checks the version, that
- * the monitors/maintenance/incidents arrays are present, and that every monitor
- * parses against `createMonitorSchema` (errors are collected, never thrown).
+ * the monitors/maintenance/incidents arrays are present and within
+ * {@link IMPORT_LIMITS}, and that every monitor parses against
+ * `createMonitorSchema` (errors are collected, never thrown).
  * `counts.monitors` is the number of VALID monitors; maintenance/incidents are
  * the array lengths.
  */
 export function validateImport(raw: unknown): ImportValidation {
   const errors: string[] = [];
   const counts = { monitors: 0, maintenance: 0, incidents: 0 };
+  const valid: ImportedMonitor[] = [];
 
   if (raw == null || typeof raw !== "object") {
     errors.push("Backup must be a JSON object.");
-    return { ok: false, errors, counts };
+    return { ok: false, errors, counts, monitors: valid };
   }
   const obj = raw as Record<string, unknown>;
 
@@ -208,63 +236,58 @@ export function validateImport(raw: unknown): ImportValidation {
     );
   }
 
-  const monitors = obj.monitors;
-  if (!Array.isArray(monitors)) {
-    errors.push('Missing or invalid "monitors" array.');
-  } else {
-    monitors.forEach((m, i) => {
-      const parsed = createMonitorSchema.safeParse(tolerantBackupInterval(m));
-      if (parsed.success) {
-        counts.monitors++;
-      } else {
-        const detail = parsed.error.issues
-          .map((iss) => `${iss.path.join(".") || "(root)"}: ${iss.message}`)
-          .join("; ");
-        errors.push(`Monitor at index ${i} failed validation: ${detail}`);
-      }
-    });
-  }
+  /** One of the three arrays, or null with the reason noted. */
+  const list = (kind: keyof typeof IMPORT_LIMITS): unknown[] | null => {
+    const items = obj[kind];
+    if (!Array.isArray(items)) {
+      errors.push(`Missing or invalid "${kind}" array.`);
+      return null;
+    }
+    if (items.length > IMPORT_LIMITS[kind]) {
+      errors.push(
+        `Too many items in "${kind}": ${items.length}, and one import takes at most ${IMPORT_LIMITS[kind]}. Import it in parts.`,
+      );
+      return null;
+    }
+    return items;
+  };
 
-  const maintenance = obj.maintenance;
-  if (!Array.isArray(maintenance)) {
-    errors.push('Missing or invalid "maintenance" array.');
-  } else {
-    counts.maintenance = maintenance.length;
-  }
+  list("monitors")?.forEach((m, i) => {
+    const parsed = createMonitorSchema.safeParse(tolerantBackupInterval(m));
+    if (parsed.success) {
+      counts.monitors++;
+      const { id, paused } = m as { id?: unknown; paused?: unknown };
+      valid.push({
+        oldId: typeof id === "string" ? id : null,
+        paused: paused === true,
+        // Categories are not part of a backup, and an id from elsewhere would break the category foreign key.
+        input: { ...parsed.data, categoryId: null },
+      });
+    } else {
+      const detail = parsed.error.issues
+        .map((iss) => `${iss.path.join(".") || "(root)"}: ${iss.message}`)
+        .join("; ");
+      errors.push(`Monitor at index ${i} failed validation: ${detail}`);
+    }
+  });
+  counts.maintenance = list("maintenance")?.length ?? 0;
+  counts.incidents = list("incidents")?.length ?? 0;
 
-  const incidents = obj.incidents;
-  if (!Array.isArray(incidents)) {
-    errors.push('Missing or invalid "incidents" array.');
-  } else {
-    counts.incidents = incidents.length;
-  }
-
-  return { ok: errors.length === 0, errors, counts };
+  return { ok: errors.length === 0, errors, counts, monitors: valid };
 }
 
-/** Minimal validation for maintenance windows on import (best-effort restore). */
-const maintenanceImportSchema = z.object({
-  title: z.string().nullable().optional(),
-  scope: z.enum(["global", "monitors"]),
-  monitorIds: z.array(z.string()).nullable().optional(),
-  startsAt: z.number(),
-  endsAt: z.number(),
-  recurrence: z
-    .object({
-      type: z.literal("weekly"),
-      weekday: z.number(),
-      start: z.string(),
-      durationMinutes: z.number(),
-      timezone: z.string().refine(isTimeZone, "invalid timezone").optional(),
-    })
-    .nullable()
-    .optional(),
-  publicMessage: z.string().nullable().optional(),
-  privateNotes: z.string().nullable().optional(),
-});
+/** An export writes null for what a window doesn't have, where the normal rules leave it out. */
+const maintenanceImportSchema = z.preprocess(
+  (w) =>
+    w !== null && typeof w === "object" ? Object.fromEntries(Object.entries(w).filter(([, v]) => v !== null)) : w,
+  maintenanceCreateSchema,
+);
 
-/** What makes two maintenance windows the same one: everything but their id and dates of creation. */
-function windowKey(w: Parameters<typeof createMaintenanceWindow>[1]): string {
+/**
+ * What makes two maintenance windows the same one: everything but their id,
+ * dates of creation and private notes, which a backup doesn't have.
+ */
+function windowKey(w: Parameters<typeof createMaintenanceStatement>[1]): string {
   const r = w.recurrence;
   return JSON.stringify([
     w.title ?? null,
@@ -272,28 +295,26 @@ function windowKey(w: Parameters<typeof createMaintenanceWindow>[1]): string {
     w.scope === "monitors" ? [...(w.monitorIds ?? [])].sort() : null,
     w.startsAt,
     w.endsAt,
-    r ? [r.type, r.weekday, r.start, r.durationMinutes] : null,
+    r ? Object.entries(r).sort(([a], [b]) => (a < b ? -1 : 1)) : null, // its time zone too
     w.publicMessage ?? null,
-    w.privateNotes ?? null,
   ]);
 }
 
 /**
  * Minimal validation for the public-safe incident rows produced by `/export`
- * (no internal error text / private notes are present in a backup). Restored
- * incidents are inserted as non-public (public = 0) so a restore never silently
- * re-publishes history; the operator can re-mark them public afterwards.
+ * (no internal error text / private notes are present in a backup). The texts
+ * are as long as an edit allows (routes/incidents.ts).
  */
 const incidentImportSchema = z.object({
-  id: z.string(),
+  id: z.string().min(1).max(100),
   monitorId: z.string(),
   status: z.enum(["open", "resolved"]),
-  title: z.string().nullable().optional(),
-  startedAt: z.number(),
-  resolvedAt: z.number().nullable().optional(),
-  durationSeconds: z.number().nullable().optional(),
-  rootCause: z.string().nullable().optional(),
-  publicMessage: z.string().nullable().optional(),
+  title: z.string().max(2000).nullable().default(null),
+  startedAt: z.number().int(),
+  resolvedAt: z.number().int().nullable().default(null),
+  durationSeconds: z.number().nullable().default(null),
+  rootCause: z.string().max(2000).nullable().default(null),
+  publicMessage: z.string().max(2000).nullable().default(null),
 });
 
 // ---------------------------------------------------------------------------
@@ -338,7 +359,7 @@ data.get("/export", async (c) => {
     version: 1,
     exportedAt: Date.now(),
     monitors: monitorsList.map(redactMonitorForExport),
-    maintenance: maintenanceList,
+    maintenance: maintenanceList.map(redactMaintenanceForExport),
     incidents: incidentsRes.results ?? [],
     settings: redactSettingsForExport(settings),
   };
@@ -369,78 +390,66 @@ data.post("/import", async (c) => {
     return c.json({ error: "invalid_import", errors: result.errors }, 400);
   }
 
-  // Safe after validateImport.ok: monitors/maintenance/incidents are arrays.
-  const backup = raw as {
-    monitors: unknown[];
-    maintenance: unknown[];
-    incidents: unknown[];
-  };
+  // Safe after validateImport.ok: maintenance/incidents are arrays.
+  const backup = raw as { maintenance: unknown[]; incidents: unknown[] };
 
-  // Re-parse to obtain the typed, defaulted monitor inputs we'll create, keeping
-  // each backup monitor's ORIGINAL id so incidents can be remapped to the new
-  // monitor ids that createMonitor() will assign.
-  const validMonitors: { oldId: string | null; paused: boolean; input: CreateMonitorInput }[] = [];
-  for (const m of backup.monitors) {
-    const parsed = createMonitorSchema.safeParse(tolerantBackupInterval(m));
-    if (parsed.success) {
-      const rawId = (m as { id?: unknown }).id;
-      validMonitors.push({
-        oldId: typeof rawId === "string" ? rawId : null,
-        // Not a create field, so createMonitorSchema drops it.
-        paused: (m as { paused?: unknown }).paused === true,
-        input: parsed.data,
-      });
+  // An import adds what these permissions guard, so a token needs them too.
+  // A preview answers the same, so it never promises an import that would fail.
+  for (const kind of ["monitors", "maintenance", "incidents"] as const) {
+    const scope = `${kind}:edit` as const;
+    if (result.counts[kind] > 0 && !callerHasScope(c, scope)) {
+      return insufficientScope(c, scope, `this backup has ${kind === "maintenance" ? "maintenance windows" : kind}`);
     }
   }
 
   const existing = await listMonitors(c.env);
-  const existingNames = new Set(existing.map((m) => m.name));
-  const existingIdByName = new Map(existing.map((m) => [m.name, m.id]));
+  const idByName = new Map(existing.map((m) => [m.name, m.id]));
 
   if (options.dryRun) {
-    const duplicateMonitors = validMonitors
+    const duplicateMonitors = result.monitors
       .map((m) => m.input.name)
-      .filter((name) => existingNames.has(name));
+      .filter((name) => idByName.has(name));
     return c.json({
       preview: { counts: result.counts, duplicateMonitors },
     });
   }
 
-  // Default to skipping name collisions so a restore can't silently overwrite.
+  // Default to skipping name collisions (also within the backup) so a restore
+  // can't silently overwrite.
   const skipExisting = options.skipExisting !== false;
-
-  // In hosted mode the restore must fit the plan as a whole: count the monitors
-  // it would create and refuse before creating any (lib/plan-limits.ts).
-  // Fast monitors past the plan's allowance are restored at 12 minutes
-  // instead (importedFastIntervals), so `resolved` holds what each created
-  // monitor stores, by its place in validMonitors.
-  const plan = hostedPlan(c);
-  const resolved = new Map<number, CreateMonitorInput>();
-  if (plan) {
-    // The same rule as the loop below: with skipExisting, a name that exists
-    // (or came earlier in the backup) is skipped.
-    const seen = new Set(existingNames);
-    const creating: { index: number; input: CreateMonitorInput }[] = [];
-    validMonitors.forEach(({ input }, index) => {
-      if (skipExisting && seen.has(input.name)) return;
-      seen.add(input.name);
-      creating.push({ index, input: importedCheckInterval(input, plan) });
-    });
-    const fitted = await importedFastIntervals(
-      c.env,
-      plan,
-      creating.map((m) => m.input),
-    );
-    creating.forEach(({ index }, i) => resolved.set(index, fitted[i]!));
-    // Only the monitors it would create: a skipped one is never checked.
-    const refused =
-      fitted.map((input) => intervalLimit(plan, input)).find((r) => r !== null) ??
-      (await monitorLimit(c.env, plan, fitted.length));
-    if (refused) return c.json(refused.body, refused.status);
+  const seen = new Set(idByName.keys());
+  const creating: ImportedMonitor[] = [];
+  const reusing: ImportedMonitor[] = [];
+  for (const m of result.monitors) {
+    if (skipExisting && seen.has(m.input.name)) {
+      reusing.push(m);
+    } else {
+      seen.add(m.input.name);
+      creating.push(m);
+    }
   }
 
-  let importedMonitors = 0;
-  let skippedMonitors = 0;
+  // In hosted mode the restore must fit the plan as a whole: count the monitors
+  // it would create and refuse before creating any (lib/plan-limits.ts). A
+  // skipped one is never checked, so it doesn't count. Fast monitors past the
+  // plan's allowance are restored at 12 minutes instead (importedFastIntervals).
+  const plan = hostedPlan(c);
+  const inputs = await importedFastIntervals(
+    c.env,
+    plan,
+    creating.map((m) => importedCheckInterval(m.input, plan)),
+  );
+  const refused =
+    inputs.map((input) => intervalLimit(plan, input)).find((r) => r !== null) ??
+    (await monitorLimit(c.env, plan, inputs.length));
+  if (refused) return c.json(refused.body, refused.status);
+
+  // Every write goes into one batch, which D1 runs as one transaction and
+  // counts as one query: a failed import leaves nothing behind, and a big one
+  // stays within the free plan's queries per request.
+  const statements: D1PreparedStatement[] = [];
+  const now = Date.now();
+
   const heartbeatMonitors: Array<{
     id: string;
     name: string;
@@ -450,134 +459,82 @@ data.post("/import", async (c) => {
   // imported incidents reference a monitor that actually exists (avoids a
   // foreign-key failure / orphaned rows on restore into a fresh instance).
   const monitorIdMap = new Map<string, string>();
-  for (const [index, { oldId, paused, input }] of validMonitors.entries()) {
-    if (skipExisting && existingNames.has(input.name)) {
-      skippedMonitors++;
-      // Link the backup's incidents to the existing same-named monitor.
-      const existingId = existingIdByName.get(input.name);
-      if (oldId && existingId) monitorIdMap.set(oldId, existingId);
-      continue;
-    }
-    const created = await createMonitor(c.env, resolved.get(index) ?? importedCheckInterval(input, plan), { paused });
-    existingNames.add(input.name);
-    existingIdByName.set(input.name, created.id);
+  for (const [i, { oldId, paused }] of creating.entries()) {
+    const input = inputs[i]!; // one for each of `creating`
+    const created = await createMonitorStatements(c.env, input, { now: now + i, paused }); // keeps the backup's order
+    statements.push(...created.statements);
+    idByName.set(input.name, created.id);
     if (oldId) monitorIdMap.set(oldId, created.id);
-    if (created.type === "heartbeat" && created.heartbeatToken) {
+    if (created.heartbeatToken) {
       heartbeatMonitors.push({
         id: created.id,
-        name: created.name,
+        name: input.name,
         heartbeatToken: created.heartbeatToken,
       });
     }
-    importedMonitors++;
+  }
+  // A skipped monitor's incidents and maintenance go to the same-named one.
+  for (const { oldId, input } of reusing) {
+    if (oldId) monitorIdMap.set(oldId, idByName.get(input.name)!); // skipped because the name is there
   }
 
   // Importing the same backup twice must not add its windows twice.
   const existingWindows = new Set((await listMaintenanceWindows(c.env)).map(windowKey));
   let importedMaintenance = 0;
-  let skippedMaintenance = 0;
   for (const w of backup.maintenance) {
     const parsed = maintenanceImportSchema.safeParse(w);
-    if (!parsed.success) {
-      skippedMaintenance++;
-      continue;
-    }
-    const monitorIds = remapImportedMonitorIds(
-      parsed.data.monitorIds,
-      monitorIdMap,
-    );
-    if (
-      parsed.data.scope === "monitors" &&
-      (!monitorIds || monitorIds.length === 0)
-    ) {
-      skippedMaintenance++;
-      continue;
-    }
-    const window = {
-      title: parsed.data.title ?? null,
-      scope: parsed.data.scope,
-      monitorIds: parsed.data.scope === "global" ? null : monitorIds,
-      startsAt: parsed.data.startsAt,
-      endsAt: parsed.data.endsAt,
-      recurrence: parsed.data.recurrence ?? null,
-      publicMessage: parsed.data.publicMessage ?? null,
-      privateNotes: parsed.data.privateNotes ?? null,
-    };
+    if (!parsed.success) continue;
+    const monitorIds =
+      parsed.data.scope === "global" ? null : remapImportedMonitorIds(parsed.data.monitorIds, monitorIdMap);
+    if (monitorIds?.length === 0) continue; // none of its monitors is in this instance
+    const window = { ...parsed.data, monitorIds };
     const key = windowKey(window);
-    if (existingWindows.has(key)) {
-      skippedMaintenance++;
-      continue;
-    }
+    if (existingWindows.has(key)) continue;
     existingWindows.add(key);
-    await createMaintenanceWindow(c.env, window);
+    statements.push(createMaintenanceStatement(c.env, window).statement);
     importedMaintenance++;
   }
 
-  // Incidents: insert the public-safe rows from the backup, remapping each to its
-  // monitor's id in this instance. Incidents whose monitor wasn't imported are
-  // skipped (no dangling foreign key). `INSERT OR IGNORE` keeps re-import
-  // idempotent (a colliding incident id is skipped). Restored rows are non-public.
+  // Incidents whose monitor isn't in this instance are skipped (no dangling
+  // foreign key), and one already here is left as it is, which keeps a
+  // re-import idempotent.
   //
   // One still open in the backup is stored as resolved when the backup was
   // taken: nothing here is checking that outage, and an open incident would
   // swallow the monitor's next real one (no alert for an incident already open).
   // If the monitor is still down, its next check opens and alerts a new one.
-  let importedIncidents = 0;
-  let skippedIncidents = 0;
-  const importNow = Date.now();
   const exportedAt = (raw as { exportedAt?: unknown }).exportedAt;
-  const backupAt = typeof exportedAt === "number" ? Math.min(exportedAt, importNow) : importNow;
+  const backupAt = typeof exportedAt === "number" ? Math.min(exportedAt, now) : now;
+  const incidents: ImportedIncident[] = [];
   for (const inc of backup.incidents) {
     const parsed = incidentImportSchema.safeParse(inc);
-    if (!parsed.success) {
-      skippedIncidents++;
-      continue;
+    const monitorId = parsed.success ? monitorIdMap.get(parsed.data.monitorId) : undefined;
+    if (!parsed.success || !monitorId) continue;
+    const { status, ...incident } = parsed.data;
+    if (status === "open") {
+      incident.resolvedAt = Math.max(backupAt, incident.startedAt);
+      incident.durationSeconds = Math.round((incident.resolvedAt - incident.startedAt) / 1000);
     }
-    const d = parsed.data;
-    const monitorId = monitorIdMap.get(d.monitorId);
-    if (!monitorId) {
-      skippedIncidents++; // its monitor wasn't imported into this instance
-      continue;
-    }
-    const resolvedAt =
-      d.status === "open" ? Math.max(backupAt, d.startedAt) : (d.resolvedAt ?? null);
-    const durationSeconds =
-      d.status === "open" && resolvedAt !== null
-        ? Math.round((resolvedAt - d.startedAt) / 1000)
-        : (d.durationSeconds ?? null);
-    const res = await c.env.DB.prepare(
-      `INSERT OR IGNORE INTO incidents (
-         id, monitor_id, status, title, root_cause, started_at, resolved_at,
-         duration_seconds, public_message, public, created_at, updated_at
-       ) VALUES (?, ?, 'resolved', ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-    )
-      .bind(
-        d.id,
-        monitorId,
-        d.title ?? null,
-        d.rootCause ?? null,
-        d.startedAt,
-        resolvedAt,
-        durationSeconds,
-        d.publicMessage ?? null,
-        importNow,
-        importNow,
-      )
-      .run();
-    if (res.meta?.changes) importedIncidents++;
-    else skippedIncidents++; // id collision - already present
+    incidents.push({ ...incident, monitorId });
   }
+  const incidentStatements = importIncidentsStatements(c.env, incidents, now);
+  statements.push(...incidentStatements);
+
+  const written = statements.length > 0 ? await c.env.DB.batch(statements) : [];
+  const importedIncidents = written
+    .slice(written.length - incidentStatements.length)
+    .reduce((n, r) => n + r.meta.changes, 0);
 
   return c.json({
     imported: {
-      monitors: importedMonitors,
+      monitors: creating.length,
       maintenance: importedMaintenance,
       incidents: importedIncidents,
     },
     skipped: {
-      monitors: skippedMonitors,
-      maintenance: skippedMaintenance,
-      incidents: skippedIncidents,
+      monitors: reusing.length,
+      maintenance: backup.maintenance.length - importedMaintenance,
+      incidents: backup.incidents.length - importedIncidents,
     },
     // These bearer credentials are generated during restore and cannot be read
     // from D1 later. Return them once, just like the monitor creation endpoint.
