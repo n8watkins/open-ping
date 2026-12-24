@@ -9,7 +9,7 @@ Take a backup even though migrations are designed to be additive.
 See [Backup & restore](./BACKUP.md).
 
 - Use `GET /api/data/export` for a portable, credential-free JSON backup.
-- Optionally create a full D1 dump with `npx wrangler d1 export DB --remote --output backup.sql`.
+- Optionally create a full D1 dump; it takes [two export commands](./BACKUP.md#2-full-database-dump).
 - Preserve `MASTER_KEY`, other Worker secrets, and active heartbeat URLs separately because they are not recoverable from the portable export.
 
 ## Steps
