@@ -26,8 +26,7 @@ import {
   formatShortDateTime,
 } from "../lib/format";
 import { STATE_META, type MonitorState } from "../../shared/states";
-import { checkedEveryText, intervalReasonDetail, planMinimumSeconds, type IntervalReason } from "../../shared/check-interval";
-import { usePlan } from "../lib/plan-limits";
+import { checkedEveryText, intervalReasonDetail, type IntervalReason } from "../../shared/check-interval";
 import { monitorTypeLabel, type MonitorType } from "../lib/types";
 import { StatusPill } from "../components/ui/StatusPill";
 import { SiteIcon } from "../components/monitors/SiteIcon";
@@ -213,8 +212,6 @@ export default function MonitorDetail() {
   const [confirmRotate, setConfirmRotate] = useState(false);
   const location = useLocation();
   const { csrf } = useBootstrap();
-  // Hosted: the plan's shortest interval, for why a monitor runs slower.
-  const plan = usePlan();
 
   const { data, loading, error, reload } = useFetch<DetailResponse>(
     id ? `/api/monitors/${id}/detail` : null,
@@ -342,7 +339,6 @@ export default function MonitorDetail() {
     monitor.intervalSeconds,
     monitor.effectiveIntervalSeconds,
     monitor.intervalReason,
-    plan ? planMinimumSeconds(plan.limits.minIntervalMinutes) : undefined,
   );
 
   // Per-type target fields (config is an untyped blob; read each defensively).

@@ -1,4 +1,3 @@
-import type { PlanLimits } from "../../shared/hosted-contract";
 import {
   createContext,
   useContext,
@@ -28,38 +27,16 @@ export interface AuthStatus {
    * the canonical install. Optional so an older Worker without it still works.
    */
   homePage?: "status" | "landing";
-  /**
-   * Present only when this OpenPing runs on OpenPing Hosted, which sets it up
-   * and signs its customer in (docs/hosted/CONTRACT.md).
-   */
-  hosted?: { signInUrl: string };
   /** The Android app's browser sign-in version (absent on an older Worker). */
   appSignIn?: number;
-}
-
-/** The OpenPing Hosted account a signed-in customer sees in Settings (hosted mode only). */
-export interface HostedAccount {
-  slug: string;
-  plan: "trial" | "hosted" | "hosted_fast";
-  status: "trial" | "active" | "past_due" | "suspended";
-  /** End of the trial (epoch ms) while the status is "trial". */
-  trialEndsAt: number | null;
-  accountUrl: string;
-  billingUrl: string;
-  upgradeUrl: string;
-  signOutUrl: string;
-  /** What the plan includes (the server enforces it; lib/plan-limits.ts shows it). */
-  limits?: PlanLimits;
 }
 
 export interface Me {
   authenticated: boolean;
   identity?: string;
-  identityKind?: "github" | "email" | "passkey" | "hosted" | "hosted_support";
+  identityKind?: "github" | "email" | "passkey";
   csrf?: string;
   expiresAt?: number;
-  /** Hosted mode only. */
-  hosted?: HostedAccount;
 }
 
 interface BootstrapValue {

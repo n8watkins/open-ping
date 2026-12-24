@@ -13,9 +13,7 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 
 /** Settings > Reports: the monthly report, the weekly summary email, and the landing page counts where they exist. */
 export default function ReportsSettings() {
-  const { csrf, me } = useBootstrap();
-  // OpenPing Hosted sends the email itself, to the account's address; no key to set.
-  const hosted = !!me?.hosted;
+  const { csrf } = useBootstrap();
   const { data, error, reload } = useFetch<SettingsResponse>("/api/settings");
 
   return (
@@ -23,14 +21,12 @@ export default function ReportsSettings() {
       <ReportsCard
         emailEnabled={data?.settings.monthly_report_enabled === "true"}
         csrf={csrf ?? undefined}
-        hosted={hosted}
         onSaved={() => void reload()}
       />
       <WeeklySummaryCard
         settings={data?.settings ?? null}
         loadError={error}
         csrf={csrf ?? undefined}
-        hosted={hosted}
         onSaved={() => void reload()}
       />
       <LandingEventsCard />
@@ -42,13 +38,11 @@ function WeeklySummaryCard({
   settings,
   loadError,
   csrf,
-  hosted,
   onSaved,
 }: {
   settings: AppSettings | null;
   loadError: string | null;
   csrf: string | undefined;
-  hosted: boolean;
   onSaved: () => void;
 }) {
   const [saving, setSaving] = useState(false);
@@ -115,9 +109,7 @@ function WeeklySummaryCard({
               <span>
                 <span className="text-ink">Email me a weekly summary</span>
                 <span className="block text-xs text-ink-faint">
-                  {hosted
-                    ? "Sent to your account email. A send that fails is retried hourly."
-                    : "Sent to the admin email. Needs email set up (INSTALL.md); a send that fails is retried hourly."}
+                  Sent to the admin email. Needs email set up (INSTALL.md); a send that fails is retried hourly.
                 </span>
               </span>
             </label>

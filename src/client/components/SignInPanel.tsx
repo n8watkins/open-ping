@@ -80,7 +80,7 @@ function errorMessage(error: string, landing: boolean): ReactNode {
  * where it supports conditional mediation. One request at a time: the button
  * aborts a pending autofill request before it starts its own.
  */
-export function usePasskeySignIn(enabled: boolean, autofill: boolean) {
+function usePasskeySignIn(enabled: boolean, autofill: boolean) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<AbortController | null>(null);
@@ -388,7 +388,7 @@ export function SignInPanel({
  * the phone's browser, where passkeys, GitHub and email links all work, and
  * comes back to the app signed in (routes/app-signin.ts, docs/ANDROID.md).
  */
-export function AppSignInPanel({ error, hosted }: { error?: string | null; hosted: boolean }) {
+export function AppSignInPanel({ error }: { error?: string | null }) {
   const host = typeof window === "undefined" ? "" : window.location.host;
   return (
     <div>
@@ -401,9 +401,7 @@ export function AppSignInPanel({ error, hosted }: { error?: string | null; hoste
         </p>
       )}
       <p className="mt-3 text-center text-sm leading-relaxed text-ink-muted">
-        {hosted
-          ? "You sign in with your OpenPing Hosted account in your browser, then come straight back here."
-          : "Sign in with your browser using a passkey, GitHub or an email link, then come straight back here."}
+        Sign in with your browser using a passkey, GitHub or an email link, then come straight back here.
       </p>
       {error && (
         <p role="alert" className="mt-4 rounded-lg border border-down/40 bg-down/10 px-3 py-2.5 text-sm leading-relaxed text-ink">
