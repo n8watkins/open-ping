@@ -379,6 +379,9 @@ These counters use Cloudflare's Rate Limiting binding (`PUBLIC_LIMITER`), never 
 The binding is approximate and counts per Cloudflare location; without it, the limits are counted in the Worker's memory.
 Asking for an email link writes only for the administrator's own address, at most once a minute.
 
+Until setup is finished, tries of the `SETUP_TOKEN` are limited the same way, to 60 a minute per IP and 600 in total.
+Past that even the right token is refused until the minute is over, so guessing on tells a caller nothing.
+
 ## The `/mcp` endpoint
 
 The [MCP server](./MCP.md) at `/mcp` is a second way in with the same administrator power as the REST API.
