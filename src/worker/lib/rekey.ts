@@ -21,7 +21,7 @@ import { sha256hex } from "./ids";
  * longer needed (docs/SECURITY.md, "Rotating MASTER_KEY").
  *
  * The pass works in bounded, resumable batches so one request stays far inside
- * the Workers Free limits (50 D1 queries and 10 ms of CPU per invocation): at
+ * the Workers Free limits (1,000 D1 queries and 10 ms of CPU per invocation): at
  * most {@link MAX_ROWS_PER_CALL} rows are read and rewritten per call, with one
  * SELECT per storage class touched plus one batched UPDATE per changed row.
  * Every UPDATE is a compare-and-swap on the exact stored value, so a concurrent

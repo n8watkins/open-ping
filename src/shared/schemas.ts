@@ -82,7 +82,7 @@ export const httpConfigSchema = z
     // ~64 KB: the body is stored in a TEXT column and replayed on every check.
     body: z.string().max(65536).optional(),
     auth: httpAuthSchema.default({ type: "none" }),
-    timeoutMs: z.number().int().min(1000).max(120000).default(60000),
+    timeoutMs: z.number().int().min(1000).max(120000).default(30000),
     warmupTimeoutMs: z.number().int().min(1000).max(300000).default(120000),
     followRedirects: z.boolean().default(true),
     expectedStatus: z

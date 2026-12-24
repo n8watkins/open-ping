@@ -28,7 +28,7 @@ import {
  *    design) from a gap in the data, and a suspension from an outage.
  *
  * Whatever the monitor count, a load is at most seven D1 reads, run in parallel,
- * well inside the Free plan's 50 queries per invocation.
+ * well inside the Free plan's 1,000 queries per invocation.
  */
 
 // ---------------------------------------------------------------------------

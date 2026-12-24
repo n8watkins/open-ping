@@ -37,11 +37,11 @@ interface Counts {
   deliveries?: number;
 }
 
-/** Messages attempted since `since`: each is marked sent or failed when tried, a grouped alert's rows under one batch_id. */
+/** Messages attempted since `since`: each is marked sent or failed when tried (a dropped one is suppressed), a grouped alert's rows under one batch_id. */
 const deliveredSince = async (since: number) =>
   (
     await env.DB.prepare(
-      "SELECT COUNT(DISTINCT COALESCE(batch_id, id)) AS n FROM notification_outbox WHERE status <> 'pending' AND updated_at >= ?",
+      "SELECT COUNT(DISTINCT COALESCE(batch_id, id)) AS n FROM notification_outbox WHERE status NOT IN ('pending', 'suppressed') AND updated_at >= ?",
     )
       .bind(since)
       .first<{ n: number }>()
@@ -199,15 +199,14 @@ describe("D1 round trips per scheduler run", () => {
     // incidents adds one shared read batch. Only delivering alerts costs per
     // alert (notifications/dispatcher.ts): the channel and what it was sent in
     // the last 10 minutes (the alert cap) are read once per run, then each
-    // message is marked and its channel's result recorded. Three or more
+    // message is held, marked and its channel's result recorded. Three or more
     // monitors failing (or recovering) together are one grouped message.
     expect(warmup.roundTrips).toBe(3);
     expect(passing.roundTrips).toBe(3);
-    expect(failing.roundTrips - 2 * failing.deliveries!).toBe(4 + 2);
-    expect(recovering.roundTrips - 2 * recovering.deliveries!).toBe(4 + 2);
+    expect(failing.roundTrips - 3 * failing.deliveries!).toBe(4 + 2);
+    expect(recovering.roundTrips - 3 * recovering.deliveries!).toBe(4 + 2);
     expect(failing.deliveries).toBe(n < GROUP_MIN ? n : 1);
-    // Over 25 (a run's claim), the downs left over go out with the recoveries: a group of each.
-    expect(recovering.deliveries).toBe(n < GROUP_MIN ? n : n > 25 ? 2 : 1);
+    expect(recovering.deliveries).toBe(n < GROUP_MIN ? n : 1);
 
     const row = (c: Counts) =>
       `${c.roundTrips} (${c.statements} stmts${c.deliveries ? `, ${c.deliveries} alerts` : ""})`;

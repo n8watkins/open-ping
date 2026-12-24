@@ -1,3 +1,4 @@
+import { monitoringDelayed } from "../../shared/scheduler-health";
 import type { Env } from "../types";
 
 /**
@@ -121,6 +122,16 @@ export function lastRecordedRunStatement(env: Env): D1PreparedStatement {
   );
 }
 
+/** monitoringDelayed (shared/scheduler-health.ts) for this install, in one query. */
+export async function isMonitoringDelayed(env: Env, now: number): Promise<boolean> {
+  const row = await env.DB.prepare(
+    `SELECT (SELECT started_at FROM scheduler_runs WHERE finished_at IS NOT NULL AND ok = 1
+              ORDER BY started_at DESC LIMIT 1) AS last_run,
+            (SELECT MIN(created_at) FROM monitors) AS oldest_monitor`,
+  ).first<{ last_run: number | null; oldest_monitor: number | null }>();
+  return monitoringDelayed(row?.last_run ?? null, row?.oldest_monitor ?? null, now);
+}
+
 /**
  * When the most recent run whose history rollups all landed started (the
  * rollups recompute only what changed since then, history/rollups.ts). A run
@@ -135,7 +146,8 @@ export function lastCompactedRunStatement(env: Env): D1PreparedStatement {
 }
 
 /** A lastRecordedRunStatement or lastCompactedRunStatement answer: epoch ms, or null when there is none. */
-export function runStartedAt(result: D1Result | undefined): number | null {  const at = (result?.results?.[0] as { started_at?: unknown } | undefined)?.started_at;
+export function runStartedAt(result: D1Result | undefined): number | null {
+  const at = (result?.results?.[0] as { started_at?: unknown } | undefined)?.started_at;
   return typeof at === "number" && Number.isFinite(at) ? at : null;
 }
 

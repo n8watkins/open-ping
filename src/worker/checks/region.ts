@@ -153,7 +153,7 @@ export interface RegionProbeRpc {
 /** The most a remote re-check may take: the probe's own timeout plus the hop. */
 function remoteTimeoutMs(monitor: MonitorRecord, warmup: boolean): number {
   const config = monitor.config as { timeoutMs?: number; warmupTimeoutMs?: number };
-  const probe = (warmup ? config.warmupTimeoutMs : undefined) ?? config.timeoutMs ?? 60_000;
+  const probe = (warmup ? config.warmupTimeoutMs : undefined) ?? config.timeoutMs ?? 30_000;
   return probe + 15_000;
 }
 
