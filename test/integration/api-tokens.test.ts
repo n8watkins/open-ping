@@ -393,7 +393,7 @@ describe("scoped tokens", () => {
     await expectRefused(token, [["GET", "/api/settings"]], "settings:read");
     await expectRefused(token, [["GET", "/api/data/export"]], "backups:read");
     await expectRefused(token, [["GET", "/api/admin/rekey/status"]], "encryption:read");
-    await expectRefused(token, [["GET", "/api/waitlist"]], "site:read");
+    await expectRefused(token, [["GET", "/api/events"]], "site:read");
     await expectRefused(token, [["GET", "/api/passkeys"]], "security:read");
     await expectRefused(token, [["POST", `/api/monitors/${monitorId}/pause`]], "monitors:edit");
     await expectRefused(token, [["POST", "/api/maintenance", { title: "x" }]], "maintenance:edit");

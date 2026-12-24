@@ -19,11 +19,6 @@ export interface PlainPage {
   layout?: "card" | "article";
   /** The main button. */
   action?: { href: string; label: string };
-  /**
-   * A button that POSTs (instead of a link): for a step a link scanner or a
-   * prefetch must not take by itself. `fields` become hidden inputs.
-   */
-  form?: { action: string; label: string; fields?: Record<string, string> };
   /** A quieter link under the button. */
   secondary?: { href: string; label: string };
   /** A short line under the card. */
@@ -38,11 +33,6 @@ export function renderPlainPage(page: PlainPage): string {
     .join("\n        ");
   const action = page.action
     ? `<a class="button" href="${escapeHtml(page.action.href)}">${escapeHtml(page.action.label)}</a>`
-    : "";
-  const form = page.form
-    ? `<form method="post" action="${escapeHtml(page.form.action)}">${Object.entries(page.form.fields ?? {})
-        .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}" />`)
-        .join("")}<button class="button" type="submit">${escapeHtml(page.form.label)}</button></form>`
     : "";
   const secondary = page.secondary
     ? `<a class="secondary" href="${escapeHtml(page.secondary.href)}">${escapeHtml(page.secondary.label)}</a>`
@@ -130,8 +120,6 @@ export function renderPlainPage(page: PlainPage): string {
         font-weight: 600;
         text-decoration: none;
       }
-      button.button { width: 100%; border: 0; font-family: inherit; cursor: pointer; }
-      form { margin: 0; }
       .button:hover { opacity: 0.9; }
       .secondary {
         display: flex;
@@ -176,7 +164,6 @@ export function renderPlainPage(page: PlainPage): string {
         <h1>${escapeHtml(page.heading)}</h1>
         ${paragraphs}
         ${action}
-        ${form}
         ${secondary}
       </div>
       ${fine}

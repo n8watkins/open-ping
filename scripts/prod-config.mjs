@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 //
 // deploy.local.json:
 //   { "database_id": "<uuid from `wrangler d1 create`>",
-//     "vars": { "WAITLIST_ENABLED": "true", "HOME_PAGE": "landing" },
+//     "vars": { "HOME_PAGE": "landing" },
 //     "services": [ ... ], "send_email": [ ... ] }   (optional: replace those bindings)
 //     "workers_dev": false, "preview_urls": false }   (optional: turn those addresses off)
 
@@ -21,7 +21,14 @@ export const OUTPUT_PATH = ".wrangler.prod.jsonc";
  * have them in deploy.local.json, or on its live Worker: they are left out of
  * the deploy instead of stopping it (docs/UPGRADE.md).
  */
-export const RETIRED_VARS = ["HOSTED_SIGNUP_URL"];
+export const RETIRED_VARS = [
+  "HOSTED_SIGNUP_URL",
+  "WAITLIST_ENABLED",
+  "TURNSTILE",
+  "TURNSTILE_SITE_KEY",
+  "TURNSTILE_SECRET_KEY",
+  "TURNSTILE_HOSTNAMES",
+];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

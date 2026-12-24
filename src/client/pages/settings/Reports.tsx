@@ -3,9 +3,7 @@ import { Loader2 } from "lucide-react";
 import { api } from "../../lib/api";
 import { useBootstrap } from "../../lib/bootstrap";
 import { useFetch } from "../../lib/useFetch";
-import { formatRelativeTime } from "../../lib/format";
 import { Card, CardHeader, CardTitle } from "../../components/ui/Card";
-import { Stat } from "../../components/ui/Stat";
 import { ReportsCard } from "../../components/ReportsCard";
 import { LandingEventsCard } from "../../components/LandingEventsCard";
 import { weeklyLocalTime } from "../../lib/weekly";
@@ -13,23 +11,12 @@ import { ErrorBanner, SavedNote, errMessage, type AppSettings, type SettingsResp
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-interface WaitlistResponse {
-  /** Confirmed sign-ups. */
-  count: number;
-  /** Signed up but not yet confirmed, and not yet expired. */
-  pending: number;
-  entries: { email: string; created_at: number }[];
-}
-
-/** Settings > Reports: the monthly report, the weekly summary email, and the Hosted waitlist where it runs. */
+/** Settings > Reports: the monthly report, the weekly summary email, and the landing page counts where they exist. */
 export default function ReportsSettings() {
-  const { csrf, status, me } = useBootstrap();
+  const { csrf, me } = useBootstrap();
   // OpenPing Hosted sends the email itself, to the account's address; no key to set.
   const hosted = !!me?.hosted;
   const { data, error, reload } = useFetch<SettingsResponse>("/api/settings");
-  // Only the canonical install collects the Hosted waitlist; elsewhere the
-  // endpoint doesn't exist, so don't ask (a 404 would log a console error).
-  const { data: waitlist } = useFetch<WaitlistResponse>(status?.waitlistEnabled ? "/api/waitlist" : null);
 
   return (
     <div className="stagger space-y-6 [&>*]:animate-enter">
@@ -46,7 +33,6 @@ export default function ReportsSettings() {
         hosted={hosted}
         onSaved={() => void reload()}
       />
-      {waitlist && <WaitlistCard waitlist={waitlist} />}
       <LandingEventsCard />
     </div>
   );
@@ -177,49 +163,6 @@ function WeeklySummaryCard({
             )}
             {error && <ErrorBanner>{error}</ErrorBanner>}
           </div>
-        )}
-      </Card>
-    </section>
-  );
-}
-
-/** The OpenPing Hosted waitlist (canonical install only): the count, the latest sign-ups and a CSV. */
-function WaitlistCard({ waitlist }: { waitlist: WaitlistResponse }) {
-  return (
-    <section id="waitlist" className="scroll-mt-6">
-      <Card className="p-5">
-        <CardHeader>
-          <CardTitle as="h2">Hosted waitlist</CardTitle>
-          <a
-            href="/api/waitlist/export.csv"
-            title="Confirmed people. Add ?status=all to the address for the unconfirmed ones too."
-            className="rounded-lg border border-line bg-surface-2 px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-surface"
-          >
-            Download CSV
-          </a>
-        </CardHeader>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Card className="bg-surface-2/40 p-4">
-            <Stat label="People waiting" value={waitlist.count.toLocaleString()} />
-          </Card>
-          <Card className="bg-surface-2/40 p-4">
-            <Stat label="Not yet confirmed" value={(waitlist.pending ?? 0).toLocaleString()} />
-          </Card>
-          <Card className="bg-surface-2/40 p-4">
-            <Stat label="Goal before building Hosted" value="20 in 8 weeks" />
-          </Card>
-        </div>
-        {waitlist.entries.length > 0 ? (
-          <ul className="mt-4 divide-y divide-line text-sm">
-            {waitlist.entries.slice(0, 10).map((e) => (
-              <li key={e.email} className="flex items-center justify-between gap-3 py-2">
-                <span className="truncate text-ink">{e.email}</span>
-                <span className="shrink-0 text-xs text-ink-faint">{formatRelativeTime(e.created_at)}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-4 text-sm text-ink-muted">No one yet. The landing page&apos;s pricing section collects sign-ups.</p>
         )}
       </Card>
     </section>

@@ -22,18 +22,6 @@ export const STATIC_HTML_PAGES = ["/offline"] as const;
 export const CF_ANALYTICS_SCRIPT = "https://static.cloudflareinsights.com";
 /** Where a manually embedded Web Analytics beacon reports. */
 export const CF_ANALYTICS_REPORT = "https://cloudflareinsights.com";
-/**
- * The canonical install. Every install's landing page posts the OpenPing Hosted
- * waitlist form here (src/client/components/landing/WaitlistForm.tsx).
- */
-export const CANONICAL_ORIGIN = "https://openping.n8builds.dev";
-
-/**
- * Cloudflare Turnstile, on the landing page's waitlist form: its script, and the
- * frame it draws the challenge in.
- */
-export const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
-
 /** The embeddable status widget: the one surface meant to be framed. */
 export const WIDGET_PATH = "/embed";
 
@@ -55,7 +43,6 @@ export type CspDirectives = {
   frameAncestors: string[];
   objectSrc: string[];
   scriptSrc: string[];
-  frameSrc: string[];
   styleSrc: string[];
   imgSrc: string[];
   fontSrc: string[];
@@ -81,13 +68,12 @@ export function cspDirectives({ viteDev = false }: { viteDev?: boolean } = {}): 
     // to cloudflareinsights.com (manual embed).
     // developers.cloudflare.com/web-analytics/faq/
     scriptSrc: viteDev
-      ? ["'self'", "'unsafe-inline'", CF_ANALYTICS_SCRIPT, TURNSTILE_ORIGIN]
-      : ["'self'", CF_ANALYTICS_SCRIPT, TURNSTILE_ORIGIN],
-    frameSrc: [TURNSTILE_ORIGIN],
+      ? ["'self'", "'unsafe-inline'", CF_ANALYTICS_SCRIPT]
+      : ["'self'", CF_ANALYTICS_SCRIPT],
     styleSrc: ["'self'", "'unsafe-inline'"],
     imgSrc: ["'self'", "data:", "https:"],
     fontSrc: ["'self'", "data:"],
-    connectSrc: ["'self'", CF_ANALYTICS_REPORT, CANONICAL_ORIGIN],
+    connectSrc: ["'self'", CF_ANALYTICS_REPORT],
     workerSrc: ["'self'"],
   };
 }

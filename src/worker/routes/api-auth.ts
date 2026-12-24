@@ -6,7 +6,6 @@ import { getSetting } from "../db/settings";
 import { timingSafeEqual } from "../lib/timing";
 import { isValidMasterKey } from "../lib/crypto";
 import { homePage } from "../lib/home-page";
-import { waitlistEnabled } from "./waitlist";
 import { countPasskeys, getPasskey } from "../db/passkeys";
 import { relyingParty } from "../lib/passkey-ceremony";
 import { hostedAccount, hostedProps, hostedStatus, markSignedOut } from "../lib/hosted";
@@ -59,7 +58,6 @@ apiAuth.get("/status", async (c) => {
       passkeyRpId: rp.rpId,
       passkeyOrigin: rp.origin,
       homePage: homePage(c.env),
-      waitlistEnabled: waitlistEnabled(c.env),
       hosted: hostedStatus(hosted),
       appSignIn: APP_SIGNIN_VERSION,
     });
@@ -76,7 +74,6 @@ apiAuth.get("/status", async (c) => {
     passkeyRpId: rp.rpId,
     passkeyOrigin: rp.origin,
     homePage: homePage(c.env),
-    waitlistEnabled: waitlistEnabled(c.env),
     appSignIn: APP_SIGNIN_VERSION,
   });
 });

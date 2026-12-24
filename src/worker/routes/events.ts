@@ -20,7 +20,7 @@ import { EVENT_NAMES, type EventName } from "../../shared/events";
  * writing) for the day at DAILY_CAP.
  *
  * Only a HOME_PAGE="landing" install counts anything; elsewhere both routes
- * answer 404, like the waitlist.
+ * answer 404.
  */
 export const events = new Hono<AppEnv>();
 

@@ -122,8 +122,6 @@ export const ROUTE_SCOPES: Record<string, RouteAccess> = {
   "GET /api/data/export": "backups:read",
   "POST /api/data/import": "backups:edit",
   "GET /api/events": "site:read",
-  "GET /api/waitlist": "site:read",
-  "GET /api/waitlist/export.csv": "site:read",
 
   // Settings, encryption key, sign-in and security
   "GET /api/settings": "settings:read",
@@ -162,9 +160,6 @@ export const PUBLIC_ROUTES: readonly string[] = [
   "POST /api/setup/complete",
   "POST /api/setup/passkeys/options",
   "POST /api/setup/passkeys/verify",
-  "GET /api/waitlist/config",
-  "POST /api/waitlist",
-  "OPTIONS /api/waitlist",
   "POST /api/events",
 ];
 /** Public route prefixes (each file there serves only unauthenticated routes). */

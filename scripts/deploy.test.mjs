@@ -77,18 +77,18 @@ describe("guardPlainDeploy", () => {
 });
 
 describe("the live vars check", () => {
-  const canonical = { HOME_PAGE: "landing", WAITLIST_ENABLED: "true", WORKERS_PLAN: "free" };
+  const canonical = { HOME_PAGE: "landing", WORKERS_PLAN: "paid" };
 
   it("catches a template deploy over the canonical install's vars", () => {
     const changes = varChanges(canonical, template.vars);
     expect(changes).toEqual([
       { name: "HOME_PAGE", from: "landing", to: "status" },
-      { name: "WAITLIST_ENABLED", from: "true", to: "false" },
+      { name: "WORKERS_PLAN", from: "paid", to: "free" },
     ]);
     expect(describeChanges("open-ping", changes)).toBe(
       'This deploy would change vars the live Worker "open-ping" runs with:\n' +
         '  HOME_PAGE: "landing" -> "status"\n' +
-        '  WAITLIST_ENABLED: "true" -> "false"',
+        '  WORKERS_PLAN: "paid" -> "free"',
     );
   });
 
@@ -101,9 +101,9 @@ describe("the live vars check", () => {
   });
 
   it("lets a deploy drop a retired var, and still reports one it would change", () => {
-    const live = { ...canonical, HOSTED_SIGNUP_URL: "https://app.example.com/sign-up" };
+    const live = { ...canonical, WAITLIST_ENABLED: "true", TURNSTILE_SITE_KEY: "0x0", HOSTED_SIGNUP_URL: "" };
     expect(varChanges(live, canonical)).toEqual([]);
-    expect(varChanges(live, { ...canonical, HOSTED_SIGNUP_URL: "" })).toHaveLength(1);
+    expect(varChanges(live, { ...canonical, WAITLIST_ENABLED: "false" })).toHaveLength(1);
   });
 
   it("reads the serving version and its plain-text vars from wrangler's JSON", () => {

@@ -37,7 +37,7 @@ export interface OutgoingEmail {
   headers?: Record<string, string>;
 }
 
-export type MailCategory = "alert" | "report" | "signin" | "waitlist";
+export type MailCategory = "alert" | "report" | "signin";
 
 export interface MailTransport {
   send(message: OutgoingEmail): Promise<SendResult>;
@@ -147,7 +147,7 @@ export function cloudflareTransport(env: Env, now: () => number = Date.now): Mai
 }
 
 /** mailroom's kind for each of OpenPing's email categories (all allowed for app "openping" in its apps file). */
-const MAILROOM_KINDS: Record<MailCategory, string> = { alert: "alert", report: "report", signin: "signin", waitlist: "waitlist" };
+const MAILROOM_KINDS: Record<MailCategory, string> = { alert: "alert", report: "report", signin: "signin" };
 
 /**
  * The shared mailroom, over the `MAILROOM` service binding. The install's

@@ -140,11 +140,11 @@ describe("mailroomTransport", () => {
   });
 
   it("wins over the EMAIL binding and maps every category to an allowed kind", async () => {
-    for (const category of ["alert", "report", "signin", "waitlist"] as const) {
+    for (const category of ["alert", "report", "signin"] as const) {
       expect(await mailTransport(withMailroom()).send({ ...message, category })).toEqual({ ok: true });
     }
     expect(outbox).toHaveLength(0);
-    expect(sent.map((s) => s.kind)).toEqual(["alert", "report", "signin", "waitlist"]);
+    expect(sent.map((s) => s.kind)).toEqual(["alert", "report", "signin"]);
   });
 
   it("sends text, html, the From name and headers, but not the From address", async () => {

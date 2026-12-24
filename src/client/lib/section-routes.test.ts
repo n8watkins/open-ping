@@ -13,7 +13,6 @@ describe("settingsTarget", () => {
     expect(settingsTarget("", "#sign-in")).toBe("/settings/security");
     expect(settingsTarget("", "#encryption")).toBe("/settings/security");
     expect(settingsTarget("", "#reports")).toBe("/settings/reports");
-    expect(settingsTarget("", "#waitlist")).toBe("/settings/reports");
     expect(settingsTarget("", "#landing-counts")).toBe("/settings/reports");
     for (const anchor of ["retention", "usage", "diagnostics", "about"]) {
       expect(settingsTarget("", `#${anchor}`)).toBe("/settings/system");

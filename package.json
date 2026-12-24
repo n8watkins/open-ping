@@ -44,9 +44,6 @@
       "WORKERS_PLAN": {
         "description": "Your Cloudflare Workers plan, `free` or `paid`. On Free each 12-minute run checks about 37 monitors and leaves the rest for the next run. [More](https://github.com/n8watkins/open-ping/blob/main/docs/FREE_TIER.md)"
       },
-      "WAITLIST_ENABLED": {
-        "description": "Leave `false`. Only the OpenPing project's own site collects the Hosted waitlist."
-      },
       "HOME_PAGE": {
         "description": "Leave `status`, so visitors see your status page at `/`. Only the OpenPing project's own site uses `landing`."
       },

@@ -29,17 +29,17 @@ beforeAll(async () => {
 });
 
 describe("landing click counts", () => {
-  it("tells the app this install's home is the landing page, with the waitlist on", async () => {
+  it("tells the app this install's home is the landing page", async () => {
     const res = await exports.default.fetch(`${ORIGIN}/api/auth/status`);
-    expect(await res.json()).toMatchObject({ homePage: "landing", waitlistEnabled: true });
+    expect(await res.json()).toMatchObject({ homePage: "landing" });
   });
 
   it("keeps one daily total per event, and nothing about the visitor", async () => {
     expect((await count("hero_deploy")).status).toBe(204);
     expect((await count("hero_deploy", "10.1.0.2")).status).toBe(204);
-    expect((await count("pricing_view")).status).toBe(204);
+    expect((await count("install_deploy")).status).toBe(204);
     expect(await stored("hero_deploy")).toBe(2);
-    expect(await stored("pricing_view")).toBe(1);
+    expect(await stored("install_deploy")).toBe(1);
 
     const columns = await env.DB.prepare("SELECT name FROM pragma_table_info('page_events')").all<{ name: string }>();
     expect(columns.results.map((c) => c.name).sort()).toEqual(["count", "day", "name"]);

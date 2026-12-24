@@ -153,9 +153,9 @@ export const PERMISSION_CATEGORIES = [
       {
         id: "site",
         label: "Landing page",
-        description: "Click counts and the Hosted waitlist (only on the OpenPing project's own site).",
+        description: "Click counts (only on the OpenPing project's own site).",
         actions: {
-          read: "See landing page click counts and export the waitlist",
+          read: "See landing page click counts",
         },
       },
     ],

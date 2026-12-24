@@ -97,9 +97,8 @@ export async function hitRateLimit(
   // Opportunistic reap of long-expired windows keeps the table bounded without a
   // dedicated cron. Best-effort and low-probability - never blocks the request,
   // and only touches rows several windows in the past (never the live one).
-  // A row doesn't record its own window, and the daily caps (the email cap, the
-  // waitlist's) share this table with per-minute ones, so a caller with a short
-  // window must not reap a still-live day-long row: the cutoff never goes
+  // A row doesn't record its own window, and the daily email cap shares this
+  // table with per-minute ones, so a caller with a short window must not reap a still-live day-long row: the cutoff never goes
   // closer than REAP_MIN_AGE_MS.
   if (Math.random() < 0.02) {
     await env.DB.prepare("DELETE FROM rate_limits WHERE window_start < ?")

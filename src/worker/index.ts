@@ -9,7 +9,7 @@ import { auth } from "./routes/auth";
 import { magicFlow } from "./routes/magic";
 import { heartbeats } from "./routes/heartbeats";
 import { feeds } from "./routes/feeds";
-import { waitlistPages } from "./routes/waitlist-pages";
+import { oldAddresses } from "./routes/old-addresses";
 import { bot } from "./routes/bot";
 import { mcp, MCP_MAX_BODY_BYTES } from "./mcp/handler";
 import { runScheduled } from "./scheduler";
@@ -130,8 +130,6 @@ app.use("/api/auth/magic/*", bodyLimit({ maxSize: SMALL_BODY_LIMIT, onError: pay
 app.use("/api/auth/passkeys/*", bodyLimit({ maxSize: SMALL_BODY_LIMIT, onError: payloadTooLarge }));
 app.use("/api/tools/is-it-down", bodyLimit({ maxSize: SMALL_BODY_LIMIT, onError: payloadTooLarge }));
 app.use("/api/events", bodyLimit({ maxSize: 1024, onError: payloadTooLarge }));
-app.use("/api/waitlist", bodyLimit({ maxSize: SMALL_BODY_LIMIT, onError: payloadTooLarge }));
-app.use("/waitlist/*", bodyLimit({ maxSize: SMALL_BODY_LIMIT, onError: payloadTooLarge }));
 app.use("/auth/app/*", bodyLimit({ maxSize: 4 * 1024, onError: payloadTooLarge }));
 app.use("/hb/*", bodyLimit({ maxSize: SMALL_BODY_LIMIT, onError: payloadTooLarge }));
 app.use("/mcp", bodyLimit({ maxSize: MCP_MAX_BODY_BYTES, onError: payloadTooLarge }));
@@ -153,8 +151,8 @@ app.route(HANDOFF_PATH, hostedAuth);
 // only, and only from the platform; passes through otherwise).
 app.route(INTERNAL_PATH_PREFIX.slice(0, -1), platformRoutes);
 
-// The pages behind the links in the Hosted waitlist's confirm email.
-app.route("/waitlist", waitlistPages);
+// Addresses the project's own site used to have.
+app.route("/", oldAddresses);
 
 // What the checker is, for site owners who find its User-Agent in their logs
 // (lib/user-agent.ts). Public, on every install.

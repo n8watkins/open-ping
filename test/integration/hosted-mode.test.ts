@@ -178,7 +178,6 @@ describe("a plain install (HOSTED_MODE unset)", () => {
         "passkeyRpId",
         "passkeyOrigin",
         "homePage",
-        "waitlistEnabled",
         // The Android app's browser sign-in (routes/app-signin.ts), on every install.
         "appSignIn",
       ].sort(),

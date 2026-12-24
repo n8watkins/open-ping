@@ -29,9 +29,6 @@
     // run may spend (src/worker/lib/budget.ts, docs/FREE_TIER.md): on Free a run
     // checks about 37 monitors and defers the rest to the next tick.
     "WORKERS_PLAN": "free",
-    // Leave "false". Only the canonical install (openping.n8builds.dev) sets it
-    // to "true" to collect the OpenPing Hosted waitlist (docs/HOSTED_PLAN.md).
-    "WAITLIST_ENABLED": "false",
     // What a signed-out visitor sees at "/": "status" shows this install's own
     // default status page. Leave it. Only the canonical install sets "landing"
     // (the OpenPing marketing page and its click counts); docs/INSTALL.md.
