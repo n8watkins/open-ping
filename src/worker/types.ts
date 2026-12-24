@@ -127,6 +127,12 @@ export interface Env {
    * (routes/events.ts). Optional, so an install without it still works.
    */
   EVENT_LIMITER?: RateLimit;
+  /**
+   * Workers Rate Limiting binding for every route anyone can call without
+   * signing in (lib/public-limit.ts), so none of them writes to D1 to count.
+   * Optional: without it those limits are counted in memory.
+   */
+  PUBLIC_LIMITER?: RateLimit;
 
   // --- OpenPing Hosted (docs/hosted/CONTRACT.md, section 2) ---
   /**

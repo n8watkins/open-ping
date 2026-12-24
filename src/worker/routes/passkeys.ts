@@ -6,7 +6,7 @@ import { requireAuth } from "../middleware/auth";
 import { createSession, revokeAllSessions } from "../lib/sessions";
 import { afterSignInPath } from "./app-signin";
 import { appUrlFromEnv } from "../lib/app-origin";
-import { hitRateLimit } from "../db/rate-limit";
+import { allowPublicCaller, PUBLIC_LIMIT_RETRY_SECONDS } from "../lib/public-limit";
 import { getAdminEmail, getAdminGithubLogin } from "../lib/admin";
 import { isSetupComplete, isSetupTokenUnspent, spendSetupToken } from "../db/setup";
 import {
@@ -22,9 +22,10 @@ import {
   authenticationCredentialSchema,
   authenticationOptions,
   ceremonyErrorResponse,
-  consumeChallenge,
+  claimLoginChallenge,
   finishRegistration,
-  issueChallenge,
+  issueLoginChallenge,
+  openLoginChallenge,
   originAllowed,
   passkeyNameSchema,
   registrationCredentialSchema,
@@ -52,7 +53,6 @@ const LOGIN_PER_IP_LIMIT = 30;
 const LOGIN_GLOBAL_LIMIT = 600;
 const RECOVERY_PER_IP_LIMIT = 5;
 const RECOVERY_GLOBAL_LIMIT = 20;
-const UNKNOWN_IP = "unknown";
 const SETUP_TOKEN_HEADER = "x-setup-token";
 
 const nameBody = z.object({ name: passkeyNameSchema.optional() });
@@ -75,25 +75,16 @@ export async function otherSignInMethods(
   };
 }
 
-/** Fixed-window per-IP and global limits, as the other public sign-in flows have. */
+/** Per-minute per-IP and global limits, as the other public sign-in flows have. */
 async function limited(
   c: Parameters<typeof ceremonyErrorResponse>[0],
   scope: string,
   perIp: number,
   global: number,
 ): Promise<Response | null> {
-  const ip = c.req.header("cf-connecting-ip") ?? UNKNOWN_IP;
-  for (const [key, limit] of [
-    [`${scope}:ip:${ip}`, perIp],
-    [`${scope}:global`, global],
-  ] as const) {
-    const hit = await hitRateLimit(c.env, key, limit);
-    if (!hit.allowed) {
-      c.header("Retry-After", String(hit.retryAfterSeconds));
-      return c.json({ error: "rate_limited" }, 429);
-    }
-  }
-  return null;
+  if (await allowPublicCaller(c.env, scope, c.req.header("cf-connecting-ip"), perIp, global)) return null;
+  c.header("Retry-After", String(PUBLIC_LIMIT_RETRY_SECONDS));
+  return c.json({ error: "rate_limited" }, 429);
 }
 
 // ---------------------------------------------------------------------------
@@ -166,7 +157,7 @@ passkeyAuth.post("/login/options", async (c) => {
   if (blocked) return blocked;
   if ((await countPasskeys(c.env)) === 0) return c.json({ error: "no_passkeys" }, 404);
   const rp = await relyingParty(c);
-  const challenge = await issueChallenge(c, "login", rp);
+  const challenge = await issueLoginChallenge(c, rp);
   return c.json({ options: authenticationOptions({ challenge, rpId: rp.rpId }) });
 });
 
@@ -179,7 +170,7 @@ passkeyAuth.post("/login/verify", async (c) => {
   const { credential } = parsed.data;
 
   try {
-    const { challenge, data } = await consumeChallenge(c, "login", credential.response.clientDataJSON);
+    const { challenge, data } = await openLoginChallenge(c, credential.response.clientDataJSON);
     const row = await getPasskeyByCredentialId(c.env, credential.rawId);
     if (!row || row.rp_id !== data.rpId) return c.json({ error: "unknown_passkey" }, 401);
 
@@ -194,6 +185,9 @@ passkeyAuth.post("/login/verify", async (c) => {
       if (e instanceof WebAuthnError) return c.json({ error: "passkey_invalid", reason: e.code }, 401);
       throw e;
     }
+    // Only now is it worth a write: this response is genuine, so its challenge
+    // is spent, and the same response can't sign anyone in again.
+    await claimLoginChallenge(c, challenge);
     // Compare-and-swap on the counter: a concurrent sign-in that used the
     // same counter value loses.
     if (!(await recordPasskeyUse(c.env, row, result.signCount, result.backupState))) {

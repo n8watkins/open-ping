@@ -100,6 +100,8 @@ D1 necessarily retains operational and account metadata in plaintext, including:
 - Session administrator identity, CSRF secret, expiry, last-seen time, IP address, and user agent.
 - Passkey public keys (COSE), credential ids, names, signature counters, hostnames and timestamps, and the admin's random WebAuthn user handle (`passkey_user_handle`).
   A public key can only verify signatures; it can't be used to sign in.
+- The key that signs the state of a sign-in in progress (`signin_state_key`), never returned by the API or exported.
+  It can't sign anyone in: that still takes the passkey, the email link or GitHub.
 - Authentication-token metadata such as a magic-link email address, even though the bearer token itself is hashed.
 - Rate-limit keys and counters, which can include client IP addresses.
 - On OpenPing Hosted only, the nonces of used sign-in hand-offs (`used_handoff_nonces`), kept about two minutes ([OpenPing Hosted sign-in](#openping-hosted-sign-in)).
@@ -276,7 +278,9 @@ Verification is implemented with Web Crypto only, in `src/worker/lib/webauthn.ts
 - **Relying party.** The RP ID is the hostname of `APP_URL` (or the wizard's `app_url`; before either exists, the request's own host) and the expected origin is that origin exactly.
   A passkey therefore works only on that hostname: one made on `openping.n8builds.dev` does not work on `open-ping.<subdomain>.workers.dev`, and changing `APP_URL` strands every existing passkey (sign in another way, or recover, and add new ones).
   Each passkey records the RP ID it was made for.
-- **Challenges** are 32 random bytes, stored in `auth_tokens` only as a SHA-256 id, valid for 5 minutes, and consumed with one `DELETE ... RETURNING`, so each can be answered once; a failed answer spends it too.
+- **Challenges** are 32 random bytes, valid for 5 minutes, and work once.
+  One for adding a passkey is stored in `auth_tokens` only as a SHA-256 id and consumed with one `DELETE ... RETURNING`; a failed answer spends it too.
+  One for signing in is kept in a signed cookie, so asking for it writes nothing, and its id is recorded when a genuine passkey answers it, which refuses a replay.
   They are also bound to the browser that asked for them with an HttpOnly, Secure, `SameSite=Strict` cookie that must match in constant time.
 - **Checks on every ceremony:** client data type, challenge and origin (and not `crossOrigin`); the RP ID hash; user presence **and user verification** (a PIN, biometric or device unlock); ES256 (P-256) or RS256 (2048-bit or larger) keys only.
   Sign-in and recovery POSTs from another `Origin` are refused before any work.
@@ -285,7 +289,7 @@ Verification is implemented with Web Crypto only, in `src/worker/lib/webauthn.ts
   The returned user handle must be this install's.
   A signature counter must increase whenever either side is non-zero, and the update is a compare-and-swap, so a cloned authenticator or a replayed counter is refused; synced passkeys report 0 and are allowed.
   A successful sign-in creates exactly the same session as GitHub and email (cookie, CSRF secret, 30 days).
-- **Rate limits:** sign-in options and verification share 30 a minute per IP and 600 a minute in total; recovery allows 5 a minute per IP and 20 in total.
+- **Rate limits:** sign-in options and verification share 30 a minute per IP and 600 a minute in total; recovery allows 5 a minute per IP and 20 in total ([Limits on public routes](#limits-on-public-routes)).
 - **Registration** needs a signed-in browser session with its CSRF token (not the `API_TOKEN`), or, during first-run setup, the `SETUP_TOKEN`.
 - **Removal** of a passkey ends every session signed in with it.
   A passkey for the current hostname can't be removed while it is the only working way in (no other passkey for that hostname, no GitHub app plus admin login, and no admin email plus `RESEND_API_KEY`).
@@ -343,6 +347,13 @@ Back up these items separately:
 
 See [Backup and restore](./BACKUP.md) for export and import commands.
 
+## Limits on public routes
+
+"Is it down?", GitHub, email, passkey and Android app sign-in, and passkey recovery can be called by anyone, so they are limited per client IP (for IPv6, its /64) and in total.
+These counters use Cloudflare's Rate Limiting binding (`PUBLIC_LIMITER`), never D1, and starting a sign-in keeps its state in a signed, expiring cookie instead of a row: the free plan stops all database queries, and so monitoring, after 100,000 rows written in a day, and a stranger must not be able to cause that.
+The binding is approximate and counts per Cloudflare location; without it, the limits are counted in the Worker's memory.
+Asking for an email link writes only for the administrator's own address, at most once a minute.
+
 ## The `/mcp` endpoint
 
 The [MCP server](./MCP.md) at `/mcp` is a second way in with the same administrator power as the REST API.
@@ -376,6 +387,7 @@ The **Developers** page creates named, scoped tokens for the CLI, MCP clients an
 - Only its SHA-256 hash is stored (`api_tokens.token_hash`); the token is shown once, in the response that creates it, which is sent with `Cache-Control: no-store`.
 - Listing, creating and revoking tokens need a signed-in browser session (with its CSRF token for changes), so no token, not even an admin one or `API_TOKEN`, can mint a broader or longer-lived replacement, see the others or revoke them.
   A token can only describe itself (`GET /api/api-tokens/self`).
+- Changing the installation URL (`app_url`) needs a signed-in browser session too: sign-in links are built on it, so whoever sets it would receive the administrator's next one.
 - Each token may make 120 REST calls a minute (`rate_limits`); more get `429` with `Retry-After`.
 - Revoking keeps the row as an audit record (`revoked_at`) and overwrites its hash, so the token stops working on the next request.
 - Rollback safety: tokens created since migration 0029 store their hash as `v2:<hex>`, and a revoked token's hash is replaced, so an older OpenPing, which ignores scopes and expiry, matches neither and refuses them instead of treating them as admin.
