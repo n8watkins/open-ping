@@ -44,7 +44,8 @@ async function emailTo(to: string) {
 function database(): DatabaseSync {
   const dir = path.join(stateDir, "v3", "d1", "miniflare-D1DatabaseObject");
   const file = readdirSync(dir).find((f) => f.endsWith(".sqlite") && !f.startsWith("metadata"))!;
-  return new DatabaseSync(path.join(dir, file));
+  // The test server writes to this file too, so wait for its lock instead of failing at once.
+  return new DatabaseSync(path.join(dir, file), { timeout: 10_000 });
 }
 
 /**
