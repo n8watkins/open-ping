@@ -72,7 +72,7 @@
     "@sentry/browser": "11.29.0",
     "@sentry/cloudflare": "11.29.0",
     "clsx": "^2.1.1",
-    "hono": "^4.13.19",
+    "hono": "^4.13.26",
     "lucide-react": "^1.94.0",
     "luxon": "^3.5.0",
     "react": "^19.3.1",
