@@ -1,3 +1,4 @@
+import { isTimeZone } from "../../shared/maintenance-schedule";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../types";
@@ -254,6 +255,7 @@ const maintenanceImportSchema = z.object({
       weekday: z.number(),
       start: z.string(),
       durationMinutes: z.number(),
+      timezone: z.string().refine(isTimeZone, "invalid timezone").optional(),
     })
     .nullable()
     .optional(),

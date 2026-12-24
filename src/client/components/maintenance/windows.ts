@@ -74,9 +74,9 @@ export function formatSpan(minutes: number): string {
 
 const DAY_NAMES = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
 
-/** "Every week" description of a weekly rule, in UTC as stored. */
+/** "Every week" description of a weekly rule, in its own time zone. */
 export function recurrenceLabel(r: Recurrence): string {
-  return `${DAY_NAMES[r.weekday] ?? "Weekly"} at ${r.start} UTC for ${formatSpan(r.durationMinutes)}`;
+  return `${DAY_NAMES[r.weekday] ?? "Weekly"} at ${r.start} ${r.timezone ?? "UTC"} for ${formatSpan(r.durationMinutes)}`;
 }
 
 /** The body for POST /api/maintenance that pauses alerts from `now` for `minutes`. */
