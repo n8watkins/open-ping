@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../types";
+import pkg from "../../../package.json";
 import { apiAuth } from "./api-auth";
 import { setup } from "./setup";
 import { monitors } from "./monitors";
@@ -59,15 +60,22 @@ api.route("/waitlist", waitlist);
 // allow-listed counter and the admin totals Settings shows.
 api.route("/events", events);
 
-/** Liveness/readiness probe. Reports whether core wiring is present. */
-api.get("/health", (c) => {
-  return c.json({
-    ok: true,
-    name: "OpenPing",
-    version: "0.1.0",
-    time: new Date().toISOString(),
-    db: typeof c.env.DB?.prepare === "function",
-  });
+/**
+ * Liveness/readiness probe: the running version, and whether the database
+ * answers and has OpenPing's tables (503 when it doesn't).
+ */
+api.get("/health", async (c) => {
+  let db = false;
+  try {
+    await c.env.DB.prepare("SELECT 1 FROM settings LIMIT 1").first();
+    db = true;
+  } catch (e) {
+    console.error("health: database check failed", e);
+  }
+  return c.json(
+    { ok: db, name: "OpenPing", version: pkg.version, time: new Date().toISOString(), db },
+    db ? 200 : 503,
+  );
 });
 
 // Route groups added in later phases:
