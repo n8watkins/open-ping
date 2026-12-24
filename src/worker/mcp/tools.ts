@@ -1,3 +1,4 @@
+import { isTimeZone, maintenanceStatus } from "../../shared/maintenance-schedule";
 import { defaultIntervalSeconds } from "../../shared/check-interval";
 import { fastMonitorAllowance, STANDARD_CHECK_MINUTES, type PlanLimits } from "../../shared/hosted-contract";
 import { z } from "zod";
@@ -22,10 +23,7 @@ import {
   deleteMaintenanceWindow,
   endMaintenanceWindow,
   getMaintenanceWindow,
-  isWindowActiveAt,
   listMaintenanceWindows,
-  nextRecurringOccurrence,
-  type MaintenanceWindow,
 } from "../db/maintenance";
 import { buildOverview, monitorTarget } from "../routes/overview";
 import { buildDiagnostics } from "../routes/diagnostics";
@@ -44,7 +42,7 @@ import type { FirstCheckResult } from "../checks/first-check";
 import { patchStatusPage } from "../routes/status-pages";
 import type { HostedPlan } from "../lib/plan-limits";
 import { cadenceFor, withInterval } from "../lib/monitor-intervals";
-import { effectiveIntervals } from "../lib/cadence";
+import { shownIntervals } from "../lib/cadence";
 import { checkedEveryText } from "../../shared/check-interval";
 import {
   createMonitorAndCheck,
@@ -179,13 +177,6 @@ function incidentWithUpdatesLines(i: IncidentWithUpdates, zone: string, now: num
   ];
 }
 
-function maintenanceStatus(w: MaintenanceWindow, now: number): "active" | "upcoming" | "ended" {
-  if (isWindowActiveAt(w, now)) return "active";
-  if (now >= w.endsAt) return "ended";
-  if (w.recurrence) return nextRecurringOccurrence(w, now) ? "upcoming" : "ended";
-  return "upcoming";
-}
-
 /** Turn an ISO 8601 time (or "now") into epoch ms; NaN when unparseable. */
 export function parseTime(value: string, now: number): number {
   if (value.trim().toLowerCase() === "now") return now;
@@ -261,7 +252,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
     async () => {
       const now = Date.now();
       const [overview, open, tz] = await Promise.all([
-        buildOverview(env, now, cadenceFor(ctx.plan)),
+        buildOverview(env, now, cadenceFor(ctx.plan, env)),
         listIncidents(env, { status: "open", limit: "20" }),
         zone(),
       ]);
@@ -274,6 +265,9 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
           ? `Last scheduler run: ${iso(run.startedAt as number, tz)}, ${run.ok ? "ok" : "FAILED"}, ${run.monitorsChecked ?? 0} checked, ${run.checkFailures ?? 0} check failures, ${run.durationMs ?? "?"} ms.`
           : "No scheduler run recorded yet.",
       ];
+      if (overview.monitoringDelayed) {
+        lines.push("MONITORING IS DELAYED: no scheduled run has finished well for over 40 minutes, so the states below may be out of date.");
+      }
       if (overview.monitors.length) lines.push("Monitors:");
       for (const m of overview.monitors) {
         lines.push(
@@ -291,6 +285,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       return ok(lines.join("\n"), {
         overall,
         timezone: tz,
+        monitoringDelayed: overview.monitoringDelayed,
         counts: overview.counts,
         monitors: overview.monitors.map(({ recentChecks: _r, ...m }) => m),
         openIncidents: open.incidents.map((i) => ({
@@ -329,7 +324,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       ]);
       const byId = new Map((states.results ?? []).map((s) => [s.monitor_id, s]));
       // How often each is really checked (the scheduler's rule), among all of them.
-      const intervals = effectiveIntervals(all, cadenceFor(ctx.plan));
+      const intervals = shownIntervals(all, cadenceFor(ctx.plan, env));
       const list = all
         .filter((m) => !type || m.type === type)
         .map((m) => ({
@@ -615,7 +610,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
       const text = windows.length
         ? [`${windows.length} window(s):`, ...windows.map((w) =>
             `- ${w.id} ${w.status} "${w.title ?? "Maintenance"}" ${w.scope === "global" ? "all monitors" : `monitors ${w.monitorIds?.join(",")}`}, ${iso(w.startsAt, tz)} to ${iso(w.endsAt, tz)}` +
-              (w.recurrence ? `, weekly on day ${w.recurrence.weekday} at ${w.recurrence.start} UTC for ${w.recurrence.durationMinutes}m` : ""),
+              (w.recurrence ? `, weekly on day ${w.recurrence.weekday} at ${w.recurrence.start} ${w.recurrence.timezone ?? "UTC"} for ${w.recurrence.durationMinutes}m` : ""),
           )].join("\n")
         : "No maintenance windows match.";
       return ok(text, { windows }, tz);
@@ -671,7 +666,7 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
         ctx.plan
           ? "Create a monitor. Validated exactly like the web editor. Polled monitors are checked every intervalSeconds."
           : "Create a monitor. Validated exactly like the web editor. Polled monitors run every 12 minutes.",
-        'http config: {"url":"https://...","method":"GET","expectedStatus":{"min":200,"max":399},"timeoutMs":60000}.',
+        'http config: {"url":"https://...","method":"GET","expectedStatus":{"min":200,"max":399},"timeoutMs":30000}.',
         'heartbeat config: {"intervalSeconds":3600,"graceSeconds":300}; the result has the ping URL, shown only this once.',
         'dns: {"hostname":"example.com","recordType":"A"}. tcp: {"host":"db.example.com","port":5432}. domain: {"domain":"example.com","warnDays":30}.',
         'cert (SSL certificate expiry): {"host":"example.com","port":443,"warnDays":[30,14,7]}; it shows cant_check when the host is behind Cloudflare or only speaks TLS 1.3.',
@@ -767,10 +762,11 @@ export function registerTools(server: McpServer, ctx: ToolContext): void {
             weekday: z.number().int().min(0).max(6),
             start: z.string(),
             durationMinutes: z.number().int().positive(),
+            timezone: z.string().refine(isTimeZone, "invalid timezone").optional(),
           })
           .nullable()
           .optional()
-          .describe("Weekly repeat (UTC weekday 0=Sunday, start HH:MM UTC) between startsAt and endsAt."),
+          .describe("Weekly repeat between startsAt and endsAt: weekday 0=Sunday and start HH:MM in timezone (an IANA name such as Europe/Berlin, UTC when omitted), so it keeps its local time when the clocks change."),
         publicMessage: z.string().max(2000).optional().describe("Shown on the public status page."),
         privateNotes: z.string().max(2000).optional(),
       }),

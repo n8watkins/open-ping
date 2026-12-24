@@ -1,3 +1,4 @@
+import { isMonitoringDelayed } from "../lib/lease";
 import { Hono } from "hono";
 import type { AppEnv } from "../types";
 import pkg from "../../../package.json";
@@ -62,7 +63,9 @@ api.route("/events", events);
 
 /**
  * Liveness/readiness probe: the running version, and whether the database
- * answers and has OpenPing's tables (503 when it doesn't).
+ * answers and has OpenPing's tables (503 when it doesn't). It also says whether
+ * scheduled checks have stopped (null when that can't be read), so a monitor
+ * somewhere else can watch this one.
  */
 api.get("/health", async (c) => {
   let db = false;
@@ -72,8 +75,10 @@ api.get("/health", async (c) => {
   } catch (e) {
     console.error("health: database check failed", e);
   }
+  const now = Date.now();
+  const monitoringDelayed = db ? await isMonitoringDelayed(c.env, now).catch(() => null) : null;
   return c.json(
-    { ok: db, name: "OpenPing", version: pkg.version, time: new Date().toISOString(), db },
+    { ok: db, name: "OpenPing", version: pkg.version, time: new Date(now).toISOString(), db, monitoringDelayed },
     db ? 200 : 503,
   );
 });

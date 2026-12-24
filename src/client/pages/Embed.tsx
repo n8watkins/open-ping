@@ -35,7 +35,8 @@ type Overall =
   | "major_outage"
   | "maintenance"
   | "all_off"
-  | "awaiting_data";
+  | "awaiting_data"
+  | "delayed";
 
 type ServiceState =
   | "operational"
@@ -133,6 +134,14 @@ const OVERALL_META: Record<Overall, OverallMeta> = {
     text: "text-ink-muted",
     icon: <Hourglass className="size-5" />,
     label: "Waiting for the first checks",
+  },
+  // OpenPing's own checks stopped, so the states below are old news.
+  delayed: {
+    card: "border-line bg-surface-2/40",
+    iconWrap: "bg-surface-2",
+    text: "text-ink-muted",
+    icon: <Hourglass className="size-5" />,
+    label: "Monitoring is delayed",
   },
 };
 

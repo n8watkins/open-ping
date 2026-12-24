@@ -17,6 +17,7 @@ import {
   type IncidentUpdateStatus,
 } from "../db/incident-updates";
 import { IN_JSON_LIST, jsonList } from "../db/sql-list";
+import { isMonitoringDelayed } from "../lib/lease";
 
 /**
  * Public status-page API mounted at /api/public (PRD §15). This router is
@@ -64,7 +65,8 @@ export type OverallStatus =
   | "major_outage"
   | "maintenance"
   | "all_off"
-  | "awaiting_data";
+  | "awaiting_data"
+  | "delayed";
 
 /** One day in the 90-day uptime bar strip. */
 interface PublicBar {
@@ -151,10 +153,15 @@ interface PublicMaint {
  * systems are operational. Outage size is measured against the services that
  * do have a state, so one down service next to a never-checked one is a major
  * outage, not a partial one.
+ *
+ * `delayed` means OpenPing itself stopped checking (shared/scheduler-health.ts),
+ * so the last results can't back up "operational", "degraded" or "no data yet".
+ * A known outage, maintenance and off-hours still show as themselves.
  */
 export function computeOverall(
   services: { state: PublicServiceState }[],
   hasActiveMaintenance: boolean,
+  delayed = false,
 ): OverallStatus {
   if (services.length === 0) return "all_off";
 
@@ -172,9 +179,10 @@ export function computeOverall(
 
   if (down > 0) return down === known ? "major_outage" : "partial_outage";
   if (hasActiveMaintenance) return "maintenance";
+  if (known > 0 && off === known) return "all_off";
+  if (delayed) return "delayed";
   if (degraded > 0) return "degraded";
   if (known === 0) return "awaiting_data";
-  if (off === known) return "all_off";
   return "operational";
 }
 
@@ -289,24 +297,31 @@ interface PublicStateRow {
   last_checked_at: number | null;
 }
 
-/** Load daily summary counters for one monitor over the trailing 90 days. */
+/** Daily summary counters for these monitors over the trailing 90 days, in one query, by monitor. */
 async function loadDaySummaries(
   env: Env,
-  monitorId: string,
+  monitorIds: string[],
   sinceMs: number,
   now: number,
-): Promise<DaySummaryRow[]> {
+): Promise<Map<string, DaySummaryRow[]>> {
+  const byMonitor = new Map<string, DaySummaryRow[]>();
+  if (monitorIds.length === 0) return byMonitor;
   const res = await env.DB.prepare(
-    `SELECT bucket_start, checks, ok_checks
+    `SELECT monitor_id, bucket_start, checks, ok_checks
        FROM summaries
-      WHERE monitor_id = ?
+      WHERE monitor_id ${IN_JSON_LIST}
         AND period = 'day'
         AND bucket_start >= ?
         AND bucket_start <= ?`,
   )
-    .bind(monitorId, sinceMs, now)
-    .all<DaySummaryRow>();
-  return res.results ?? [];
+    .bind(jsonList(monitorIds), sinceMs, now)
+    .all<DaySummaryRow & { monitor_id: string }>();
+  for (const { monitor_id, ...row } of res.results ?? []) {
+    const rows = byMonitor.get(monitor_id);
+    if (rows) rows.push(row);
+    else byMonitor.set(monitor_id, [row]);
+  }
+  return byMonitor;
 }
 
 /** Project a maintenance window to its public shape (admin message only). */
@@ -543,6 +558,20 @@ async function resolvePage(
 // GET /status - the entire public status page payload.
 // ---------------------------------------------------------------------------
 
+/**
+ * Pages built in the last STATUS_CACHE_SECONDS, kept in this Worker's memory:
+ * the Cache-Control header alone doesn't stop many visitors at once from each
+ * costing a full build. The key is the page's own settings, read on every
+ * request, so turning a page off or changing it shows at once. Per database
+ * binding, so nothing is ever shared between installs.
+ */
+const builtPages = new WeakMap<object, Map<string, { at: number; body: object }>>();
+
+/** Forgets the pages kept for this install (tests change data and look again at once). */
+export function forgetBuiltPages(env: Env): void {
+  builtPages.delete(env.DB);
+}
+
 publicStatus.get("/status", async (c) => {
   const env = c.env;
   const now = Date.now();
@@ -564,6 +593,13 @@ publicStatus.get("/status", async (c) => {
   if (!enabled) {
     return c.json({ enabled: false, page: { name: page.name } });
   }
+
+  const pages = builtPages.get(env.DB) ?? new Map<string, { at: number; body: object }>();
+  builtPages.set(env.DB, pages);
+  for (const [key, built] of pages) if (now - built.at >= STATUS_CACHE_SECONDS * 1000) pages.delete(key);
+  const key = JSON.stringify([page, include]);
+  const recent = pages.get(key);
+  if (recent) return c.json(recent.body);
 
   // --- Visible monitors, then narrowed to the ones on THIS page ---
   const visible = (await listMonitors(env)).filter(
@@ -589,49 +625,47 @@ publicStatus.get("/status", async (c) => {
   }
 
   // --- Build services (with grouping metadata carried alongside) ---
-  let updatedAt = 0;
-  const built = await Promise.all(
-    pageMonitors.map(async (m) => {
-      const st = stateMap.get(m.id);
-      if (st?.last_checked_at != null && st.last_checked_at > updatedAt) {
-        updatedAt = st.last_checked_at;
-      }
-      const pub = m.public;
-      const state = mapPublicState(st?.state ?? "unknown");
-
-      let uptime90d: number | null = null;
-      let bars: PublicBar[] = [];
-      if (pub.showUptime) {
-        const rows = await loadDaySummaries(
-          env,
-          m.id,
-          now - BAR_DAYS * DAY_MS,
-          now,
-        );
-        const computed = computeUptimeAndBars(rows, now);
-        uptime90d = computed.uptime90d;
-        bars = computed.bars;
-      }
-
-      const service: PublicService = {
-        id: m.id,
-        name: m.public.name || m.name,
-        description: pub.description ?? null,
-        state,
-        showUptime: pub.showUptime,
-        uptime90d,
-        latestMs: pub.showResponseTime ? (st?.last_duration_ms ?? null) : null,
-        since:
-          state === "scheduled_off"
-            ? (st?.state_since ?? st?.last_checked_at ?? null)
-            : null,
-        bars,
-      };
-
-      const group = pub.group && pub.group.length > 0 ? pub.group : null;
-      return { service, group, sortOrder: pub.sortOrder ?? 0, banner: bannerState(m.type, state) };
-    }),
+  const daySummaries = await loadDaySummaries(
+    env,
+    pageMonitors.filter((m) => m.public.showUptime).map((m) => m.id),
+    now - BAR_DAYS * DAY_MS,
+    now,
   );
+  let updatedAt = 0;
+  const built = pageMonitors.map((m) => {
+    const st = stateMap.get(m.id);
+    if (st?.last_checked_at != null && st.last_checked_at > updatedAt) {
+      updatedAt = st.last_checked_at;
+    }
+    const pub = m.public;
+    const state = mapPublicState(st?.state ?? "unknown");
+
+    let uptime90d: number | null = null;
+    let bars: PublicBar[] = [];
+    if (pub.showUptime) {
+      const computed = computeUptimeAndBars(daySummaries.get(m.id) ?? [], now);
+      uptime90d = computed.uptime90d;
+      bars = computed.bars;
+    }
+
+    const service: PublicService = {
+      id: m.id,
+      name: m.public.name || m.name,
+      description: pub.description ?? null,
+      state,
+      showUptime: pub.showUptime,
+      uptime90d,
+      latestMs: pub.showResponseTime ? (st?.last_duration_ms ?? null) : null,
+      since:
+        state === "scheduled_off"
+          ? (st?.state_since ?? st?.last_checked_at ?? null)
+          : null,
+      bars,
+    };
+
+    const group = pub.group && pub.group.length > 0 ? pub.group : null;
+    return { service, group, sortOrder: pub.sortOrder ?? 0, banner: bannerState(m.type, state) };
+  });
   if (updatedAt === 0) updatedAt = now;
 
   // --- Group + sort (services by sortOrder then name; null group last) ---
@@ -669,6 +703,7 @@ publicStatus.get("/status", async (c) => {
   const overall = computeOverall(
     built.map((b) => ({ state: b.banner })),
     maintenance.active.length > 0,
+    await isMonitoringDelayed(env, now),
   );
 
   // --- Public incidents (public=1 AND on this page; safe columns only) ---
@@ -686,16 +721,9 @@ publicStatus.get("/status", async (c) => {
     toPublicIncident(r, publicNames, updates.get(r.id)),
   );
 
-  return c.json({
-    page,
-    enabled,
-    overall,
-    updatedAt,
-    groups,
-    activeIncidents,
-    recentIncidents,
-    maintenance,
-  });
+  const body = { page, enabled, overall, updatedAt, groups, activeIncidents, recentIncidents, maintenance };
+  pages.set(key, { at: now, body });
+  return c.json(body);
 });
 
 // ---------------------------------------------------------------------------
@@ -767,6 +795,7 @@ const BADGE_META: Record<OverallStatus | "unknown", { label: string; color: stri
   // Overridden to "off hours" when the page has services and all are off.
   all_off: { label: "no services", color: "#64748b" },
   awaiting_data: { label: "no data yet", color: "#64748b" },
+  delayed: { label: "monitoring delayed", color: "#64748b" },
   unknown: { label: "unknown", color: "#64748b" },
 };
 
@@ -861,7 +890,11 @@ publicStatus.get("/badge.svg", async (c) => {
     state: bannerState(mon.type, mapPublicState(stateMap.get(mon.id) ?? "unknown")),
   }));
   const maintenance = await loadMaintenance(env, now, pageMonitorIdSet);
-  const overall = computeOverall(services, maintenance.active.length > 0);
+  const overall = computeOverall(
+    services,
+    maintenance.active.length > 0,
+    await isMonitoringDelayed(env, now),
+  );
 
   const m = BADGE_META[overall];
   const value = overall === "all_off" && services.length > 0 ? "off hours" : m.label;

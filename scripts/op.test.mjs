@@ -183,6 +183,9 @@ describe("run", () => {
 
   it("shows how often each monitor is really checked, and why when that isn't its setting", async () => {
     expect(checksText({ intervalSeconds: 720, effectiveIntervalSeconds: 720, intervalReason: "set" })).toBe("every 12 minutes");
+    expect(checksText({ intervalSeconds: 720, effectiveIntervalSeconds: 1440, intervalReason: "run_capacity" })).toBe(
+      "every 24 minutes (more monitors than one run can check; set to every 12 minutes)",
+    );
     expect(checksText({ intervalSeconds: 60, effectiveIntervalSeconds: 720, intervalReason: "plan_minimum" })).toBe(
       "every 12 minutes (your plan's fastest; set to every minute)",
     );

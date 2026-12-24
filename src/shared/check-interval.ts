@@ -97,8 +97,10 @@ export function everyLabel(minutes: number): string {
  *   fast than the plan allows and older active ones keep their speed.
  * - "install_schedule": every 12 minutes, the cron of an install of your own,
  *   whatever is stored (a database brought over from Hosted may hold another).
+ * - "run_capacity": every second or third cron run, because more monitors are
+ *   on than one run of this install can check.
  */
-export const INTERVAL_REASONS = ["set", "plan_minimum", "fast_monitor_limit", "install_schedule"] as const;
+export const INTERVAL_REASONS = ["set", "plan_minimum", "fast_monitor_limit", "install_schedule", "run_capacity"] as const;
 export type IntervalReason = (typeof INTERVAL_REASONS)[number];
 
 /** The few words in brackets after "Checked every ...", or null when it runs as set. */
@@ -110,6 +112,8 @@ export function intervalReasonNote(reason: IntervalReason): string | null {
       return "over your plan's fast monitors";
     case "install_schedule":
       return "this install's schedule";
+    case "run_capacity":
+      return "more monitors than one run can check";
     default:
       return null;
   }
@@ -155,6 +159,8 @@ export function intervalReasonDetail(
     }
     case "install_schedule":
       return `Set to ${set}, but this install checks every monitor on its ${minutesOf(effectiveSeconds)}-minute schedule.`;
+    case "run_capacity":
+      return `Set to ${set}, but more monitors are on than one run can check on your Cloudflare plan, so they take turns: about ${actual} each when all are on at once. Pause some, or use Workers Paid (docs/FREE_TIER.md).`;
     default:
       return null;
   }

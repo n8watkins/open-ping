@@ -31,6 +31,8 @@ interface DiagnosticsResponse {
   lastSuccessfulRun: SchedulerRun | null;
   lastFailedRun: SchedulerRun | null;
   recentRuns: SchedulerRun[];
+  /** No run has finished well for over 40 minutes. */
+  monitoringDelayed: boolean;
   counts: Record<string, number>;
 }
 interface RetentionConfig {
@@ -117,11 +119,15 @@ function SchedulerCard({
     <section id="diagnostics" className="scroll-mt-6">
       <Card className="p-5">
         <CardHeader>
-          <CardTitle>Scheduler</CardTitle>
-          {diag && diag.recentRuns.length > 0 && (
-            <Chip tone={lastOk === 0 ? "down" : "up"}>
-              {lastOk === 0 ? <XCircle className="size-3.5" /> : <CheckCircle2 className="size-3.5" />}
-              {lastOk === 0 ? "Last run failed" : "Running normally"}
+          <CardTitle as="h2">Scheduler</CardTitle>
+          {diag && (diag.recentRuns.length > 0 || diag.monitoringDelayed) && (
+            <Chip tone={diag.monitoringDelayed || lastOk === 0 ? "down" : "up"}>
+              {diag.monitoringDelayed || lastOk === 0 ? (
+                <XCircle className="size-3.5" />
+              ) : (
+                <CheckCircle2 className="size-3.5" />
+              )}
+              {diag.monitoringDelayed ? "Not running" : lastOk === 0 ? "Last run failed" : "Running normally"}
             </Chip>
           )}
         </CardHeader>
@@ -131,6 +137,12 @@ function SchedulerCard({
           <ErrorBanner>Could not load diagnostics: {error}</ErrorBanner>
         ) : diag ? (
           <div className="space-y-5">
+            {diag.monitoringDelayed && (
+              <ErrorBanner>
+                No run has finished well for over 40 minutes, so nothing is being checked and no alerts go out. Check
+                that this Worker still has its cron trigger in the Cloudflare dashboard (Settings, Trigger Events).
+              </ErrorBanner>
+            )}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <KeyVal
                 label="Last successful run"
@@ -150,12 +162,17 @@ function SchedulerCard({
             </div>
 
             <div>
-              <h4 className="mb-2 text-xs font-medium text-ink-muted">Recent runs</h4>
+              <h3 className="mb-2 text-xs font-medium text-ink-muted">Recent runs</h3>
               {diag.recentRuns.length === 0 ? (
                 <p className="text-sm text-ink-faint">No runs recorded yet.</p>
               ) : (
                 <>
-                  <div className="overflow-x-auto rounded-lg border border-line">
+                  <div
+                    className="overflow-x-auto rounded-lg border border-line"
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Recent runs"
+                  >
                     <table className="w-full min-w-[640px] text-left text-sm">
                       <thead>
                         <tr className="border-b border-line text-xs text-ink-faint">
@@ -259,7 +276,7 @@ function DatabaseCard({
     <section id="database" className="scroll-mt-6">
       <Card className="p-5">
         <CardHeader>
-          <CardTitle>Database</CardTitle>
+          <CardTitle as="h2">Database</CardTitle>
           {diag && (
             <Chip tone={diag.dbOk ? "up" : "down"}>
               {diag.dbOk ? <CheckCircle2 className="size-3.5" /> : <XCircle className="size-3.5" />}
@@ -278,9 +295,9 @@ function DatabaseCard({
             <KeyVal label="Summaries" value={fmt(diag.counts.summaries)} />
             <KeyVal label="Channels" value={fmt(diag.counts.channels)} />
             <KeyVal label="Push devices" value={fmt(diag.counts.pushSubscriptions)} />
-            <KeyVal label="Outbox pending" value={fmt(diag.counts.outboxPending)} />
+            <KeyVal label="Alerts waiting to send" value={fmt(diag.counts.outboxPending)} />
             <KeyVal
-              label="Outbox dead"
+              label="Alerts given up on"
               value={fmt(diag.counts.outboxDead)}
               valueClass={diag.counts.outboxDead ? "text-down" : undefined}
             />
@@ -296,7 +313,7 @@ function UsageCard({ usage, loading, error }: { usage: UsageResponse | null; loa
     <section id="usage" className="scroll-mt-6">
       <Card className="p-5">
         <CardHeader>
-          <CardTitle>Usage and retention</CardTitle>
+          <CardTitle as="h2">Usage and retention</CardTitle>
           <Chip tone="neutral">Estimates; the Cloudflare dashboard has the real numbers</Chip>
         </CardHeader>
         {loading ? (
@@ -320,7 +337,7 @@ function UsageCard({ usage, loading, error }: { usage: UsageResponse | null; loa
               </Card>
             </div>
             <div id="retention" className="scroll-mt-6 border-t border-line pt-4">
-              <h4 className="mb-2 text-xs font-medium text-ink-muted">Data kept</h4>
+              <h3 className="mb-2 text-xs font-medium text-ink-muted">Data kept</h3>
               <dl className="grid grid-cols-3 gap-3">
                 {[
                   ["Raw samples", `${usage.retention.sampleHours} h`],

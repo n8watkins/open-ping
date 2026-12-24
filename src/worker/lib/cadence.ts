@@ -111,6 +111,26 @@ export function effectiveIntervals(
 }
 
 /**
+ * effectiveIntervals as people are shown them. An install with more monitors
+ * on than one cron run can check gets to each one only every second run, or
+ * every third: that is planned for (the most overdue go first) but slower than
+ * the 12 minutes the cron alone says. Not for the scheduler, which must keep
+ * them all due. Monitors with operating hours count as on, so when their hours
+ * don't overlap the real interval is shorter.
+ */
+export function shownIntervals(
+  monitors: readonly FastCandidate[],
+  cadence: Cadence & { runCapacity?: number },
+): Map<string, EffectiveInterval> {
+  const intervals = effectiveIntervals(monitors, cadence);
+  if (cadence.kind !== "cron" || !cadence.runCapacity) return intervals;
+  const on = monitors.filter((m) => m.type !== "heartbeat" && !m.paused && m.enabled !== false);
+  const runs = Math.ceil(on.length / cadence.runCapacity);
+  if (runs > 1) for (const m of on) intervals.set(m.id, { seconds: POLLED_INTERVAL_SECONDS * runs, reason: "run_capacity" });
+  return intervals;
+}
+
+/**
  * How often a monitor is checked: its own interval on the platform, at least
  * the plan's shortest, and at least 12 minutes for a fast monitor over the
  * plan's fast monitor allowance (`keptFast` holds the ones within it,
