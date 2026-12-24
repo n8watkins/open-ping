@@ -399,9 +399,10 @@ A quick checklist to confirm a healthy install:
   and `db: true`:
   ```bash
   curl https://status.example.com/api/health
-  # {"ok":true,"name":"OpenPing","version":"…","time":"…","db":true}
+  # {"ok":true,"name":"OpenPing","version":"…","time":"…","db":true,"monitoringDelayed":false}
   ```
-  (`db: true` means the database answers and has its tables. Otherwise both are `false` and the status is `503`.)
+  (`db: true` means the database answers and has its tables. Otherwise both are `false` and the status is `503`.
+  `monitoringDelayed: true` means no cron run has finished for 40 minutes, so checks have stopped.)
 - **Cron is firing** - after ~12 minutes, **Settings > System** in the app
   (and the `scheduler_runs` table) should show recent scheduled runs. You can
   also see the Cron Trigger in the Cloudflare dashboard under **Workers → your
