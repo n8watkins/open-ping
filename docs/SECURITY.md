@@ -397,7 +397,7 @@ The **Developers** page creates named, scoped tokens for the CLI, MCP clients an
 
 ## OpenPing Hosted sign-in
 
-A self-hosted install never uses this: it applies only when the platform runs OpenPing with `HOSTED_MODE` set to `"1"` ([the contract](./hosted/CONTRACT.md#7-the-sign-in-hand-off)).
+A self-hosted install never uses this: it applies only when the platform runs OpenPing with `HOSTED_MODE` set to `"1"` (`src/shared/hosted-contract.ts`).
 
 - First-run setup, `SETUP_TOKEN` recovery, GitHub OAuth and the email magic link answer 404 `managed_by_platform`, so neither a setup token nor a GitHub app can be used to take over a hosted install.
 - The customer signs in on the platform, which redirects to `/auth/hosted?t=<token>`.

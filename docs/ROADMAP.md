@@ -3,7 +3,7 @@
 One checklist for everything still to do, in stages.
 Tick items as they land and link the PR.
 The owner's own to-dos (accounts, devices, decisions) live in [Deferred operator inputs](./DEFERRED_INPUTS.md); this list links to them instead of repeating them.
-The paid hosted version has its own detailed plan with go/no-go gates in [the Hosted plan](./HOSTED_PLAN.md); stage 4 below follows it.
+The paid hosted version (stage 4 below) was dropped: OpenPing is self-host only.
 Last updated: 2026-10-28.
 
 ## How installs relate to each other
@@ -73,21 +73,10 @@ ICMP ping isn't possible from Workers; TCP and HTTP checks cover the same need.
 - [ ] Gate: about 20 sign-ups.
   Under that, keep OpenPing a free self-hosted project and skip stage 4.
 
-## Stage 4: OpenPing Hosted (started 2026-10-28)
+## Stage 4: OpenPing Hosted (dropped)
 
-The owner decided on 2026-10-28 to build Hosted now rather than wait for the stage 3 gate; the waitlist becomes the launch list.
-The detailed, parallelized build plan is [HOSTED_BUILD_PLAN.md](./HOSTED_BUILD_PLAN.md).
-
-Follow [the Hosted plan](./HOSTED_PLAN.md) stages 2 to 7; summary:
-
-- [ ] Cheap fast checks and fewer false alarms (Hosted stage 2).
-- [ ] One customer's OpenPing on Workers for Platforms, prototype (Hosted stage 3).
-- [ ] Sign-up, provisioning and sign-in at `app.openping.n8builds.dev`: email link plus code, GitHub, then Google before launch (Hosted stage 4, landing plan section 3).
-- [ ] Billing and plan limits (Hosted stage 5).
-- [ ] Support, backups, export to self-host, terms and privacy (Hosted stage 6).
-- [ ] Launch: the hero switches to Hosted first, self-host second (Hosted stage 7, landing plan items 7.1 to 7.4).
-
-Monitor types ship to Hosted unchanged: the SSL certificate monitor (2026-10-28) runs the same code on a customer's Worker as on a self-hosted one, counts against the plan's monitors and shortest interval like any polled monitor, and is just as blind to Cloudflare-proxied hosts on both, since every Worker is refused TCP to Cloudflare's IPs.
+OpenPing is self-host only, so stage 4 won't happen.
+The paid hosting code and its plans were built but never went live, and are removed; the last version is in git at [`24f85f7`](https://github.com/n8watkins/open-ping/tree/24f85f7f7c75459733d438e663633c2b51e92c1b/platform).
 
 ## Phones: installable web app and Android app (added 2026-10-28)
 

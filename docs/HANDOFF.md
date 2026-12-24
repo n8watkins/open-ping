@@ -15,11 +15,9 @@ Last updated: 2026-11-02.
 - **Self-hosted:** HTTP, heartbeat, DNS, TCP, domain-expiry and SSL certificate monitors, status pages, second-region confirmation before alerting ([SECOND_REGION.md](./SECOND_REGION.md)), email, chat, webhook and push alerts.
 - **Operating it:** the MCP server at `/mcp` ([MCP.md](./MCP.md)) and `scripts/op.mjs` ([CLI.md](./CLI.md)) cover status, monitors, incidents, uptime, reports, diagnostics, channels, pages and maintenance.
   In this checkout Claude Code has it registered as `openping` (local scope); the CLI reads the gitignored `.op.env`.
-- **Hosted:** fully built in `platform/` and reviewed, not switched on ([HOSTED_PLAN.md](./HOSTED_PLAN.md), [HOSTED_BUILD_PLAN.md](./HOSTED_BUILD_PLAN.md), [decisions](./hosted/DECISIONS.md)).
-  Pricing is decision D13: $24 a year (20 monitors, 12-minute checks, 2 status pages), $24 a year for 1-minute checks on 5 monitors, +25 monitor packs at $24 and +5 fast packs at $36 a year, a 30-day 5-monitor trial with no card.
-  It can start in starter mode (each customer an ordinary Worker on Workers Paid, addresses under a subdomain, about $5 a month) or on Workers for Platforms.
-  It waits on the owner's setup (DEFERRED_INPUTS section 6), then the drills in [hosted/LAUNCH_DRILLS.md](./hosted/LAUNCH_DRILLS.md).
-- **Legal:** drafts of the Terms and the Privacy Policy in `docs/legal/`, served at `/terms` and `/privacy`; their `[TO FILL]` blanks wait on the owner (section 7).
+- **Hosted:** OpenPing is self-host only. The paid hosting code (`platform/`, the launch drills and the tenant release script) was removed and never went live; the last version is in git at [`24f85f7`](https://github.com/n8watkins/open-ping/tree/24f85f7f7c75459733d438e663633c2b51e92c1b/platform).
+  Still here, to be removed separately: the waitlist, the landing page's Hosted copy, `docs/legal/`, and the hosted mode in the Worker (`src/shared/hosted-contract.ts` and what imports it).
+- **Legal:** drafts of the Terms and the Privacy Policy in `docs/legal/`, written for Hosted and no longer served anywhere; their `[TO FILL]` blanks wait on the owner (section 7).
 - **Android:** a Capacitor app in `apps/android` ([ANDROID.md](./ANDROID.md), [MOBILE_PLAN.md](./MOBILE_PLAN.md)); CI uploads a debug APK (`openping-debug-apk`).
   Sign-in goes through the phone's browser with PKCE and returns by an intent link; push uses FCM once `FCM_SERVICE_ACCOUNT` is set.
   Not yet tried on a real phone.
