@@ -320,13 +320,16 @@ describe("heartbeats", () => {
 
   it("can't be used to write without limit by flipping the result", async () => {
     const { token } = await heartbeat("Leaked token");
+    // The first beat, then 12 a minute as without flipping. The limiter's minutes
+    // are the real clock's, not this file's made-up time, so beats that straddle
+    // one get a second 12.
     let counted = 0;
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 60; i++) {
       const body = (await (await beat(token, i % 2 ? "?status=1" : "")).json()) as { throttled?: boolean };
       if (!body.throttled) counted++;
     }
     expect(counted).toBeGreaterThan(5);
-    expect(counted).toBeLessThanOrEqual(13); // the first, then 12 a minute as without flipping
+    expect(counted).toBeLessThanOrEqual(1 + 2 * 12);
   });
 });
 
