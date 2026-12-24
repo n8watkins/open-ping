@@ -349,9 +349,12 @@ See [Alert channels](./ALERT_CHANNELS.md) for the URL patterns and the sources t
 ## Backups and restores
 
 The in-app JSON export is designed to omit modeled secrets.
-It leaves out notification channels entirely (so no webhook URL, signing secret or bot token), and it removes monitor authentication credentials, custom header values, request bodies, heartbeat shared secrets, heartbeat ingestion tokens, secret-named settings, internal incident errors, and private incident notes.
+It leaves out notification channels entirely (so no webhook URL, signing secret or bot token), and it removes monitor authentication credentials, custom header values, request bodies, heartbeat shared secrets, heartbeat ingestion tokens, secret-named settings, internal incident errors, and the private notes on incidents and maintenance windows.
 It still includes target URLs and query strings, monitor assertions, schedules, public history, and other non-secret configuration.
 Do not embed credentials in a target URL or assertion value if the JSON export will leave your trusted environment.
+
+An import adds monitors, maintenance windows and incidents, so an API token needs `backups:edit` and also the `edit` permission of each kind of item in the backup (`monitors:edit`, `maintenance:edit`, `incidents:edit`).
+It is written as one database transaction of a limited size, so it either finishes or leaves the install as it was.
 
 A Wrangler D1 export contains encrypted values, one-way hashes, and all plaintext operational data described above.
 It does not contain Worker secrets.

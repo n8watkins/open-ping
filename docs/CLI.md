@@ -29,7 +29,7 @@ On the **Developers** page each resource is a row with a Read and an Edit checkb
 | | `push` | `read`, `edit` (including test pushes) |
 | Reports and data | `reports` | `read` |
 | | `diagnostics` | `read` |
-| | `backups` | `read` (full export), `edit` (import) |
+| | `backups` | `read` (full export), `edit` (import; what the backup holds also needs `edit` of `monitors`, `maintenance` and `incidents`) |
 | | `site` | `read` (landing page click counts and the waitlist) |
 | Account | `settings` | `read`, `edit` |
 | | `encryption` | `read` (key status), `edit` (re-encrypt) |

@@ -147,7 +147,7 @@ export const PERMISSION_CATEGORIES = [
         description: "A full export of your data, and importing one.",
         actions: {
           read: "Download a full export of your data",
-          edit: "Import a backup over your current data",
+          edit: "Import a backup (its monitors, maintenance and incidents need their own edit permission too)",
         },
       },
       {

@@ -248,13 +248,21 @@ export async function rotateHeartbeatToken(
   return result.meta.changes > 0 ? rawToken : null;
 }
 
-export async function createMonitor(
+/**
+ * The writes that create a monitor, for a caller that batches them. All of them
+ * must run in one transaction (one `batch`): a monitor without its
+ * monitor_state row would be permanently un-checkable, because every other code
+ * path only UPDATEs monitor_state (0 rows when absent). `heartbeatToken` is a
+ * heartbeat's raw ingestion token, which D1 stores only as a hash: it can't be
+ * read again later. Monitors are listed in the order of `now`, so give each of
+ * several its own.
+ */
+export async function createMonitorStatements(
   env: Env,
   input: CreateMonitorInput,
-  opts: { paused?: boolean } = {},
-): Promise<MonitorRecord> {
+  { now = Date.now(), paused = false }: { now?: number; paused?: boolean } = {},
+): Promise<{ id: string; heartbeatToken: string | null; statements: D1PreparedStatement[] }> {
   const id = newId("mon");
-  const now = Date.now();
   const heartbeatToken = input.type === "heartbeat" ? randomToken(18) : null;
   const heartbeatTokenHash = heartbeatToken
     ? await sha256hex(heartbeatToken)
@@ -269,11 +277,7 @@ export async function createMonitor(
     input.config as Record<string, unknown>,
   );
 
-  // Both inserts run as one transaction (like deleteMonitor): a failure of
-  // either rolls back both, so a monitor can never exist without its
-  // monitor_state row. An orphaned monitor would be permanently un-checkable -
-  // every other code path only UPDATEs monitor_state (0 rows when absent).
-  await env.DB.batch([
+  const statements = [
     env.DB.prepare(
       `INSERT INTO monitors (
          id, type, name, enabled, paused, interval_seconds, grace_seconds, confirm_failures,
@@ -285,7 +289,7 @@ export async function createMonitor(
       input.type,
       input.name,
       input.enabled ? 1 : 0,
-      opts.paused ? 1 : 0,
+      paused ? 1 : 0,
       intervalSeconds,
       graceSeconds,
       input.confirmFailures,
@@ -307,7 +311,16 @@ export async function createMonitor(
          consecutive_successes, next_check_at, updated_at
        ) VALUES (?, 'unknown', ?, 0, 0, ?, ?)`,
     ).bind(id, now, now, now),
-  ]);
+  ];
+  return { id, heartbeatToken, statements };
+}
+
+export async function createMonitor(
+  env: Env,
+  input: CreateMonitorInput,
+): Promise<MonitorRecord> {
+  const { id, heartbeatToken, statements } = await createMonitorStatements(env, input);
+  await env.DB.batch(statements);
 
   const created = await getMonitor(env, id);
   if (!created) throw new Error("createMonitor: failed to read back inserted row");

@@ -230,6 +230,45 @@ export function openIncidentStatements(
   };
 }
 
+/** An incident from a backup, its monitor id already the one it has in this install. */
+export type ImportedIncident = Pick<
+  IncidentRecord,
+  "id" | "monitorId" | "title" | "rootCause" | "startedAt" | "resolvedAt" | "durationSeconds" | "publicMessage"
+>;
+
+/** Incidents one statement stores: their JSON stays under D1's 2 MB per bound value however long their texts are. */
+const IMPORT_CHUNK = 50;
+
+/**
+ * The writes that restore incidents from a backup, for a caller that batches
+ * them. Rows travel as JSON, so thousands of incidents need few statements.
+ * They are never public, so a restore can't publish history by itself, and
+ * always resolved. One that is already here is skipped: each result's
+ * `meta.changes` is how many were stored.
+ */
+export function importIncidentsStatements(
+  env: Env,
+  incidents: readonly ImportedIncident[],
+  now: number,
+): D1PreparedStatement[] {
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < incidents.length; i += IMPORT_CHUNK) {
+    statements.push(
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO incidents (
+           id, monitor_id, status, title, root_cause, started_at, resolved_at,
+           duration_seconds, public_message, public, created_at, updated_at
+         )
+         SELECT value ->> 'id', value ->> 'monitorId', 'resolved', value ->> 'title',
+                value ->> 'rootCause', value ->> 'startedAt', value ->> 'resolvedAt',
+                value ->> 'durationSeconds', value ->> 'publicMessage', 0, ?2, ?2
+           FROM json_each(?1)`,
+      ).bind(JSON.stringify(incidents.slice(i, i + IMPORT_CHUNK)), now),
+    );
+  }
+  return statements;
+}
+
 /** Record that an incident's opening alert was queued (with the queueing, in one batch). */
 export function markNotifiedStatement(env: Env, incidentId: string): D1PreparedStatement {
   return env.DB.prepare("UPDATE incidents SET notified = 1 WHERE id = ? AND notified = 0").bind(incidentId);

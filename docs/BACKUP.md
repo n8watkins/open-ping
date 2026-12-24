@@ -32,7 +32,7 @@ The exporter applies these protections:
 - Request bodies are removed.
 - Heartbeat shared secrets and ingestion tokens are removed.
 - Secret-looking settings are excluded.
-- Internal incident errors and private notes are excluded.
+- Internal incident errors are excluded, and so are private notes, on incidents and on maintenance windows.
 - Notification channels (Slack, Teams, Discord, Telegram, email and webhook) are not exported at all, so no webhook URL, signing secret or bot token leaves the install.
   Add them again after a restore; see [Alert channels](./ALERT_CHANNELS.md#backups).
 
@@ -61,6 +61,9 @@ jq -n --slurpfile backup openping-backup.json \
     --data-binary @-
 ```
 
+The token needs the `backups:edit` permission, and for what the backup holds also `monitors:edit`, `maintenance:edit` and `incidents:edit`.
+The `API_TOKEN` secret and a token with full access have them all.
+
 Set `dryRun` to `false` only after reviewing the preview.
 A cookie-authenticated request is also supported, but mutations made with a session cookie must include the session's CSRF token.
 
@@ -68,6 +71,9 @@ Import behaves as follows:
 
 - The backup envelope and every monitor are validated before any writes occur.
 - Invalid input returns `400 invalid_import` with specific errors.
+- A token without one of the permissions above gets `403 insufficient_scope`, also for a dry run.
+- All of it is written in one transaction: if the import fails, nothing was added, and you can run it again.
+- One import takes at most 500 monitors, 500 maintenance windows, 5,000 incidents and 5 MB; see [Import a big backup in parts](#import-a-big-backup-in-parts).
 - `dryRun: true` returns counts and same-name monitor collisions without writing data.
 - `skipExisting` defaults to `true`, so a same-named monitor is left unchanged and reused when restoring relationships.
 - Setting `skipExisting: false` creates another monitor with that name.
@@ -75,9 +81,33 @@ Import behaves as follows:
 - Incident monitor references are remapped to restored or reused monitors.
 - Monitor-scoped maintenance references are remapped to restored or reused monitors.
 - A monitor-scoped maintenance window is skipped when none of its target monitors survive the import.
-- The response reports imported and skipped maintenance counts.
+- A maintenance window that the app itself would refuse, such as one that ends before it starts, is skipped too, and so is one this install already has (its private notes aside).
+- The response reports how many monitors, maintenance windows and incidents were imported and skipped.
 - An incident that was still open in the backup is imported as resolved at the time of the export. If the monitor is still down, its next check opens a new incident and alerts.
 - A monitor limited to channels this install doesn't have alerts every enabled channel until you choose its channels again.
+
+### Import a big backup in parts
+
+Keep all monitors in every part, because incidents and maintenance windows refer to them.
+With `skipExisting` (the default) they are created once and reused after that, and an incident or maintenance window that is already there is skipped, so parts may overlap.
+
+The first command sends everything except the older incidents, and the second one sends the next 5,000; repeat it with `[10000:15000]` and so on until none are left:
+
+```bash
+jq '{data: (.incidents |= .[0:5000])}' openping-backup.json |
+  curl https://status.example.com/api/data/import \
+    -H "Authorization: Bearer $OPENPING_TOKEN" \
+    -H "Content-Type: application/json" \
+    --data-binary @-
+```
+
+```bash
+jq '{data: (.incidents |= .[5000:10000])}' openping-backup.json |
+  curl https://status.example.com/api/data/import \
+    -H "Authorization: Bearer $OPENPING_TOKEN" \
+    -H "Content-Type: application/json" \
+    --data-binary @-
+```
 
 ### Capture restored heartbeat tokens
 
