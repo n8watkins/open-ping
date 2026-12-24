@@ -6,7 +6,8 @@ import {
   encryptConfig,
   decryptConfig,
   redactConfig,
-  mergeSecrets,
+  redactConfigForToken,
+  keepStoredSecrets,
 } from "./secret-config";
 import type { Env } from "../types";
 
@@ -180,46 +181,155 @@ describe("redactConfig", () => {
   });
 });
 
-describe("mergeSecrets", () => {
-  it("keeps the existing token when the incoming one is empty", () => {
-    const existing = { auth: { type: "bearer", token: "existing-token" } };
-    const incoming = { auth: { type: "bearer", token: "" } };
-    const merged = mergeSecrets(incoming, existing);
-    expect((merged.auth as Record<string, unknown>).token).toBe("existing-token");
+describe("redactConfigForToken", () => {
+  it("also blanks header values and swaps the request body for a marker", () => {
+    const config = {
+      url: "https://example.com",
+      method: "POST",
+      headers: [{ name: "X-Api-Key", value: "k-123" }],
+      body: '{"token":"b-456"}',
+      auth: { type: "bearer", token: "t-789" },
+    };
+    const red = redactConfigForToken(config);
+    expect(red).toEqual({
+      url: "https://example.com",
+      method: "POST",
+      headers: [{ name: "X-Api-Key", value: "" }],
+      bodySet: true,
+      auth: { type: "bearer", token: "" },
+    });
+    // The original is untouched.
+    expect(config.headers[0]!.value).toBe("k-123");
+    expect(config.body).toContain("b-456");
   });
 
-  it("uses the incoming token when it is non-empty", () => {
-    const existing = { auth: { type: "bearer", token: "existing-token" } };
-    const incoming = { auth: { type: "bearer", token: "new-token" } };
-    const merged = mergeSecrets(incoming, existing);
-    expect((merged.auth as Record<string, unknown>).token).toBe("new-token");
+  it("adds no marker when there is no body, and leaves other monitor types alone", () => {
+    expect(redactConfigForToken({ url: "https://example.com", headers: [] })).toEqual({
+      url: "https://example.com",
+      headers: [],
+    });
+    expect(redactConfigForToken({ host: "db.example.com", port: 5432 })).toEqual({ host: "db.example.com", port: 5432 });
+  });
+});
+
+describe("keepStoredSecrets", () => {
+  const stored = {
+    url: "https://example.com/health",
+    method: "POST",
+    headers: [
+      { name: "X-Api-Key", value: "k-123" },
+      { name: "Accept", value: "application/json" },
+    ],
+    body: '{"query":"up"}',
+    auth: { type: "bearer", token: "existing-token" },
+  };
+  const paths = (kept: { path: (string | number)[] }[]) => kept.map((k) => k.path.join("."));
+
+  it("fills in a blank or missing token, and reports it", () => {
+    for (const token of ["", undefined]) {
+      const r = keepStoredSecrets({ auth: { type: "bearer", token } }, stored);
+      expect(r.config.auth).toEqual({ type: "bearer", token: "existing-token" });
+      expect(paths(r.kept)).toEqual(["auth.token"]);
+    }
+  });
+
+  it("uses a token that was sent, and reports nothing", () => {
+    const r = keepStoredSecrets({ auth: { type: "bearer", token: "new-token" } }, stored);
+    expect(r.config.auth).toEqual({ type: "bearer", token: "new-token" });
+    expect(r.kept).toEqual([]);
+  });
+
+  it("never brings back a credential of another auth type", () => {
+    for (const auth of [{ type: "none" }, { type: "basic", username: "ops", password: "" }]) {
+      const r = keepStoredSecrets({ auth }, stored);
+      expect(r.config.auth).toEqual(auth);
+      expect(r.kept).toEqual([]);
+    }
+    // Left behind by an older version, which kept the password when auth was turned off.
+    const stale = { auth: { type: "none", password: "old" } };
+    const r = keepStoredSecrets({ auth: { type: "basic", username: "ops", password: "" } }, stale);
+    expect(r.config.auth).toEqual({ type: "basic", username: "ops", password: "" });
+  });
+
+  it("reads a blank header value as unchanged only for a caller that never sees values", () => {
+    const headers = [{ name: "x-api-key", value: "" }, { name: "Accept", value: "text/plain" }, { name: "X-New", value: "" }];
+    const token = keepStoredSecrets({ headers }, stored, { blankHeaderIsUnchanged: true });
+    expect(token.config.headers).toEqual([
+      { name: "x-api-key", value: "k-123" },
+      { name: "Accept", value: "text/plain" },
+      { name: "X-New", value: "" },
+    ]);
+    expect(paths(token.kept)).toEqual(["headers.0.value"]);
+
+    const editor = keepStoredSecrets({ headers }, stored);
+    expect(editor.config.headers).toEqual(headers);
+    expect(editor.kept).toEqual([]);
+  });
+
+  it("matches headers with the same name in order", () => {
+    const twice = { headers: [{ name: "X-Key", value: "one" }, { name: "X-Key", value: "two" }] };
+    const r = keepStoredSecrets(
+      { headers: [{ name: "X-Key", value: "new" }, { name: "X-Key", value: "" }] },
+      twice,
+      { blankHeaderIsUnchanged: true },
+    );
+    expect(r.config.headers).toEqual([{ name: "X-Key", value: "new" }, { name: "X-Key", value: "two" }]);
+  });
+
+  it("keeps the request body only when the edit says it is unchanged", () => {
+    expect(keepStoredSecrets({}, stored).config).not.toHaveProperty("body");
+    const same = keepStoredSecrets({}, stored, { bodyUnchanged: true });
+    expect(same.config.body).toBe(stored.body);
+    expect(paths(same.kept)).toEqual(["body"]);
+    // A body that was sent wins over the marker, even an empty one.
+    const sent = keepStoredSecrets({ body: "" }, stored, { bodyUnchanged: true });
+    expect(sent.config.body).toBe("");
+    expect(sent.kept).toEqual([]);
+  });
+
+  it("counts everything a partial update did not send as kept", () => {
+    const r = keepStoredSecrets({ ...stored, url: "https://other.example" }, stored, { sent: new Set(["url"]) });
+    expect(paths(r.kept)).toEqual(["auth.token", "headers.0.value", "headers.1.value", "body"]);
+    const cleared = keepStoredSecrets(
+      { url: "https://other.example", auth: { type: "none" }, headers: [] },
+      stored,
+      { sent: new Set(["url", "auth", "headers", "body"]) },
+    );
+    expect(cleared.kept).toEqual([]);
+    expect(cleared.config).toEqual({ url: "https://other.example", auth: { type: "none" }, headers: [] });
+  });
+
+  it("keeps a heartbeat's shared secret unless a partial update removed it", () => {
+    const heartbeat = { intervalSeconds: 60, secret: "shh" };
+    expect(keepStoredSecrets({ intervalSeconds: 60 }, heartbeat).config.secret).toBe("shh");
+    expect(keepStoredSecrets({ intervalSeconds: 60, secret: "" }, heartbeat).config.secret).toBe("shh");
+    expect(keepStoredSecrets({ intervalSeconds: 60, secret: "new" }, heartbeat).config.secret).toBe("new");
+    const removed = keepStoredSecrets({ intervalSeconds: 60 }, heartbeat, { sent: new Set(["secret"]) });
+    expect(removed.config).toEqual({ intervalSeconds: 60 });
   });
 
   it("preserves a redacted token across decrypt, merge, reseal, and redact", async () => {
     const env = envWithKey();
-    const stored = await encryptConfig(env, "http", {
-      url: "https://old.example.com?credential=protected",
-      auth: { type: "bearer", token: "existing-token" },
-    });
-    const existing = await decryptConfig(env, stored);
-    const incoming = {
-      url: "https://new.example.com",
-      auth: { type: "bearer", token: "" },
-    };
-
-    const resealed = await encryptConfig(
+    const existing = await decryptConfig(
       env,
-      "http",
-      mergeSecrets(incoming, existing),
+      await encryptConfig(env, "http", {
+        url: "https://example.com?credential=protected",
+        auth: { type: "bearer", token: "existing-token" },
+      }),
     );
+    const { config } = keepStoredSecrets(
+      { url: "https://example.com/new", auth: { type: "bearer", token: "" } },
+      existing,
+    );
+    const resealed = await encryptConfig(env, "http", config);
     const resolved = await decryptConfig(env, resealed);
 
     expect(resolved).toEqual({
-      url: "https://new.example.com",
+      url: "https://example.com/new",
       auth: { type: "bearer", token: "existing-token" },
     });
     expect(redactConfig(resolved)).toEqual({
-      url: "https://new.example.com",
+      url: "https://example.com/new",
       auth: { type: "bearer", token: "" },
     });
     expect(JSON.stringify(resealed)).not.toContain("existing-token");

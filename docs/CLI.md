@@ -19,7 +19,7 @@ On the **Developers** page each resource is a row with a Read and an Edit checkb
 
 | Category | Resource | Actions |
 | --- | --- | --- |
-| Monitoring | `monitors` | `read`, `edit` (add, change, pause, resume, run a check now, delete, rotate a heartbeat's secret URL) |
+| Monitoring | `monitors` | `read` (credentials, header values and request bodies hidden), `edit` (add, change, pause, resume, run a check now, delete, rotate a heartbeat's secret URL) |
 | | `uptime` | `read` (overview, uptime, check history) |
 | | `categories` | `read`, `edit` |
 | Incidents and maintenance | `incidents` | `read` (including CSV and JSON export), `edit` (updates and notes) |
@@ -203,6 +203,9 @@ op monitors update mon_123 --category none        # clear the category
 ```
 
 A flag that belongs to another monitor type, such as `--port` on an HTTP monitor, is an error.
+
+Stored credentials are only ever sent to the site they were given for.
+When `--url` moves an HTTP monitor to another one (scheme, host or port), send its password or token, header values and body again with `--config`, or remove them with `--config '{"auth":{"type":"none"},"headers":[],"body":null}'`; the error names each one that is missing.
 
 ## Status pages and maintenance
 

@@ -26,6 +26,7 @@ import { Card } from "../components/ui/Card";
 import { cn } from "../lib/cn";
 import type { Category } from "../lib/types";
 import { CERT_DEFAULT_WARN_DAYS, parseCertTarget, parseWarnDays } from "../../shared/cert";
+import { sameOrigin } from "../../shared/origin";
 import type {
   Assertion,
   CertConfig,
@@ -419,6 +420,17 @@ function errorMessages(err: unknown): string[] {
   return ["Could not save the monitor."];
 }
 
+/**
+ * The hint under a blank password or token field that has a saved value. The
+ * server refuses to send it to another site (routes/monitors.ts), so say that
+ * as soon as the address changes.
+ */
+function savedCredentialHint(what: "password" | "token", savedUrl: string, url: string): string {
+  return sameOrigin(savedUrl, url)
+    ? `Leave blank to keep the saved ${what}.`
+    : `The saved ${what} is not sent to a different site. Enter it again.`;
+}
+
 export default function MonitorEditor() {
   const { id } = useParams();
   const isEdit = Boolean(id);
@@ -457,6 +469,9 @@ export default function MonitorEditor() {
     notify?: unknown;
     public?: unknown;
   }>({});
+  // Editing an HTTP monitor that has a password or token saved, which the server
+  // never sends back: the kind, and the address it is saved for.
+  const [savedAuth, setSavedAuth] = useState<{ type: AuthType; url: string } | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
 
   useEffect(() => {
@@ -488,6 +503,7 @@ export default function MonitorEditor() {
         if (cancelled) return;
         const loaded = prefill(monitor);
         setForm(loaded);
+        if (loaded.authType !== "none") setSavedAuth({ type: loaded.authType, url: loaded.url });
         setStoredInterval(loaded.checkIntervalMinutes ?? undefined);
         if (monitor.type !== "heartbeat" && typeof monitor.intervalSeconds === "number" && monitor.effectiveIntervalSeconds && monitor.intervalReason) {
           setStoredEffective({
@@ -516,6 +532,8 @@ export default function MonitorEditor() {
     setForm((f) => ({ ...f, [key]: value }) as FormState);
   }
 
+  const credentialHint = (what: "password" | "token") =>
+    savedAuth?.type === form.authType ? savedCredentialHint(what, savedAuth.url, form.url) : undefined;
   const showBody = form.method !== "GET" && form.method !== "HEAD";
   const cancelTo = isEdit ? `/monitors/${id}` : "/monitors";
 
@@ -1036,7 +1054,7 @@ export default function MonitorEditor() {
                     className="input"
                   />
                 </Field>
-                <Field label="Password">
+                <Field label="Password" hint={credentialHint("password")}>
                   <input
                     type="password"
                     value={form.authPassword}
@@ -1048,7 +1066,7 @@ export default function MonitorEditor() {
               </div>
             )}
             {form.authType === "bearer" && (
-              <Field label="Token">
+              <Field label="Token" hint={credentialHint("token")}>
                 <input
                   type="password"
                   value={form.authToken}

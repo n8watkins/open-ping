@@ -73,6 +73,7 @@ The protections in this section apply when a valid `MASTER_KEY` is configured.
 
 Email channel addresses and other non-secret notification-channel fields are not encrypted unless listed above.
 Normal monitor and channel API responses redact modeled secret fields, even though authenticated checks and delivery workers can decrypt them internally.
+[Monitor credentials](#monitor-credentials) says who gets to see what.
 
 ### One-way hashes
 
@@ -312,6 +313,20 @@ Anyone who can set Worker secrets can already change everything about the instal
 
 Passkeys are not part of the JSON backup export (they are tied to a hostname); a D1 export includes them.
 
+## Monitor credentials
+
+An HTTP monitor can hold a password or bearer token, custom header values and a request body, and sends them with every check.
+
+- **Reading them.** Passwords, bearer tokens and heartbeat shared secrets are never sent back to anyone: responses have a blank value, and sending the blank back leaves the stored one alone.
+  The owner's signed-in editor does get custom header values and the request body, because it shows them.
+  An API token or MCP client doesn't: each header keeps its name with a blank value, and `bodySet: true` stands in for the body.
+- **Moving them.** They belong to the site the monitor points at.
+  An edit that points it at another one (scheme, host or port) has to send each of them again or remove it; until then it is refused with `400 validation`, which names them.
+  So whoever can edit a monitor can't read what is saved in it by pointing it at a server of their own.
+- **Redirects.** A check that is redirected to another site leaves the credentials, every custom header and the body behind.
+
+A Basic auth user name is not treated as a secret.
+
 ## Outbound alert destinations
 
 Chat-app channels can only send to their provider, checked when a channel is saved and again before every delivery, so a hand-edited row cannot redirect a capability:
@@ -366,7 +381,7 @@ It exists only while `API_TOKEN` is set or at least one [API token](#api-tokens)
 - Authenticated requests are capped at 120 a minute per token through the `rate_limits` table, and bodies at 256 KB.
 - `tools/list` offers only the tools the token's permissions allow (`TOOL_SCOPES` in `src/worker/lib/scopes.ts`; a tool missing there is admin only), and each tool re-checks the permission when called.
 - It is stateless: nothing about an MCP client is stored between requests.
-- Tool results go to the client's model provider, so they are redacted more strictly than REST responses: modeled secrets (HTTP auth passwords and tokens, heartbeat shared secrets, webhook URLs and secrets, Telegram bot tokens) are blanked as in the API, and custom header values and request bodies are blanked as in a backup export.
+- Tool results go to the client's model provider, so they never hold a modeled secret (HTTP auth passwords and tokens, heartbeat shared secrets, webhook URLs and secrets, Telegram bot tokens), a custom header value or a request body, exactly like REST responses to an API token.
 - Heartbeat ping tokens are returned only by `create_monitor` and `rotate_heartbeat_token`, matching the API's one-time disclosure.
 - Plaintext operational data does reach the model provider: monitor names and target URLs (with query strings), schedules, incident errors and private notes, maintenance notes and status page settings.
 - Destructive tools (`delete_monitor`, `delete_maintenance_window`, `rotate_heartbeat_token`) are annotated as destructive and refuse to act without `confirm: true`.
@@ -387,6 +402,7 @@ The **Developers** page creates named, scoped tokens for the CLI, MCP clients an
 - Only its SHA-256 hash is stored (`api_tokens.token_hash`); the token is shown once, in the response that creates it, which is sent with `Cache-Control: no-store`.
 - Listing, creating and revoking tokens need a signed-in browser session (with its CSRF token for changes), so no token, not even an admin one or `API_TOKEN`, can mint a broader or longer-lived replacement, see the others or revoke them.
   A token can only describe itself (`GET /api/api-tokens/self`).
+- A token never sees or moves a monitor's saved credentials, whatever its permissions ([Monitor credentials](#monitor-credentials)).
 - Changing the installation URL (`app_url`) needs a signed-in browser session too: sign-in links are built on it, so whoever sets it would receive the administrator's next one.
 - Each token may make 120 REST calls a minute (`rate_limits`); more get `429` with `Retry-After`.
 - Revoking keeps the row as an audit record (`revoked_at`) and overwrites its hash, so the token stops working on the next request.

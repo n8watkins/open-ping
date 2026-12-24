@@ -228,7 +228,7 @@ export async function openConfigStrict(
 /**
  * Deep-clone `config` with every sensitive field value blanked to `""` so API
  * responses never expose secrets. The editor treats an empty value as
- * "unchanged" (see `mergeSecrets`).
+ * "unchanged" (see {@link keepStoredSecrets}).
  */
 export function redactConfig(config: Record<string, unknown>): Record<string, unknown> {
   const clone = structuredClone(config);
@@ -241,23 +241,105 @@ export function redactConfig(config: Record<string, unknown>): Record<string, un
 }
 
 /**
- * Update-flow merge: deep-clone of `incoming`, but for each sensitive field
- * whose incoming value is empty/absent while the existing value is a non-empty
- * string, carry the existing value forward. This lets a redacted-then-
- * resubmitted config retain its stored secret.
+ * {@link redactConfig} for a reader other than the owner's own browser: an API
+ * token or an MCP client. Custom header values and the request body go too,
+ * because they often carry API keys or session cookies. Each header keeps its
+ * name with a blank value, and `bodySet: true` stands in for the body; sending
+ * both back leaves the stored ones alone ({@link keepStoredSecrets}).
  */
-export function mergeSecrets(
-  incoming: Record<string, unknown>,
-  existing: Record<string, unknown>,
-): Record<string, unknown> {
-  const clone = structuredClone(incoming);
-  for (const path of ALL_SECRET_PATHS) {
-    if (!secretValuePresent(getPath(clone, path))) {
-      const existingValue = getPath(existing, path);
-      if (secretValuePresent(existingValue)) {
-        setPath(clone, path, existingValue);
-      }
-    }
+export function redactConfigForToken(config: Record<string, unknown>): Record<string, unknown> {
+  const clone = redactConfig(config);
+  if (Array.isArray(clone.headers)) {
+    clone.headers = (clone.headers as { name?: unknown }[]).map((h) => ({
+      name: typeof h?.name === "string" ? h.name : "",
+      value: "",
+    }));
+  }
+  if (typeof clone.body === "string") {
+    delete clone.body;
+    clone.bodySet = true;
   }
   return clone;
+}
+
+/** A stored credential an edit did not send again: where it is, and what to call it. */
+export interface KeptSecret {
+  path: (string | number)[];
+  label: string;
+}
+
+export interface KeepSecretsOptions {
+  /**
+   * The config keys the edit sent (a partial update); every other key was
+   * copied from the stored config. Leave out when the edit sent a whole config.
+   */
+  sent?: ReadonlySet<string>;
+  /** The edit says the stored request body is unchanged: `bodySet: true`, no body. */
+  bodyUnchanged?: boolean;
+  /**
+   * A blank header value means "unchanged", because the caller is never shown
+   * header values (an API token). In the editor, which shows them, blank is blank.
+   */
+  blankHeaderIsUnchanged?: boolean;
+}
+
+/**
+ * Update-flow merge: a deep clone of `incoming` with every credential the edit
+ * left unchanged filled in from the stored config, so a redacted-then-
+ * resubmitted config keeps its secrets. A password or token is only kept by the
+ * same kind of auth, so one the owner switched away from never comes back.
+ *
+ * `kept` lists each of them, because they belong to the site the monitor
+ * already points at: an edit that also moves the monitor must send them again
+ * (routes/monitors.ts). Otherwise whoever can edit a monitor could read its
+ * credentials by pointing it at a server of their own.
+ */
+export function keepStoredSecrets(
+  incoming: Record<string, unknown>,
+  existing: Record<string, unknown>,
+  opts: KeepSecretsOptions = {},
+): { config: Record<string, unknown>; kept: KeptSecret[] } {
+  const config = structuredClone(incoming);
+  const kept: KeptSecret[] = [];
+  const wasSent = (key: string) => !opts.sent || opts.sent.has(key);
+
+  for (const [type, field] of [["basic", "password"], ["bearer", "token"]] as const) {
+    if (getPath(config, "auth.type") !== type || getPath(existing, "auth.type") !== type) continue;
+    const stored = getPath(existing, `auth.${field}`);
+    if (!secretValuePresent(stored)) continue;
+    if (wasSent("auth") && secretValuePresent(getPath(config, `auth.${field}`))) continue;
+    setPath(config, `auth.${field}`, stored);
+    kept.push({ path: ["auth", field], label: field });
+  }
+
+  if (Array.isArray(config.headers) && Array.isArray(existing.headers)) {
+    // Header names are case-insensitive. A name used twice keeps its order.
+    const storedValues = new Map<string, unknown[]>();
+    for (const h of existing.headers as { name?: unknown; value?: unknown }[]) {
+      const name = String(h?.name).toLowerCase();
+      storedValues.set(name, [...(storedValues.get(name) ?? []), h?.value]);
+    }
+    (config.headers as { name: string; value: string }[]).forEach((h, i) => {
+      const stored = storedValues.get(h.name.toLowerCase())?.shift();
+      if (!secretValuePresent(stored)) return;
+      if (wasSent("headers") && !(opts.blankHeaderIsUnchanged && h.value === "")) return;
+      h.value = stored;
+      kept.push({ path: ["headers", i, "value"], label: `value of the ${h.name} header` });
+    });
+  }
+
+  if (secretValuePresent(existing.body) && (!wasSent("body") || (config.body === undefined && opts.bodyUnchanged))) {
+    config.body = existing.body;
+    kept.push({ path: ["body"], label: "request body" });
+  }
+
+  // A heartbeat's shared secret. A partial update that sent the key and has no
+  // value for it removed it (null); anywhere else, missing or blank is unchanged.
+  const removed = opts.sent?.has("secret") === true && config.secret === undefined;
+  if (secretValuePresent(existing.secret) && !secretValuePresent(config.secret) && !removed) {
+    config.secret = existing.secret;
+    kept.push({ path: ["secret"], label: "shared secret" });
+  }
+
+  return { config, kept };
 }

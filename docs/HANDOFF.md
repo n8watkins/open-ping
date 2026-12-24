@@ -212,7 +212,7 @@ See [Deferred operator inputs](./DEFERRED_INPUTS.md) for the authoritative check
 - Do not commit a real Cloudflare D1 database identifier, `.dev.vars`, `.op-token`, or any production credential.
 - Use explicit Tailwind class maps instead of interpolated class names so Tailwind v4 can extract them.
 - Preserve the top-level API 404 handling because Hono sub-application `notFound` handlers do not run after route merging.
-- Keep `/mcp` mounted before the SPA catch-all in `src/worker/index.ts`, keep MCP tool output at least as redacted as backups (`redactMonitorForMcp`), and keep destructive tools behind `confirm: true`.
+- Keep `/mcp` mounted before the SPA catch-all in `src/worker/index.ts`, keep MCP tool output at least as redacted as backups (`redactMonitorForToken`), and keep destructive tools behind `confirm: true`.
 
 ## Working conventions
 

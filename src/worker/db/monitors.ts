@@ -1,6 +1,6 @@
 import type { Env } from "../types";
 import { newId, randomToken, sha256hex } from "../lib/ids";
-import { encryptConfig, decryptConfig, mergeSecrets } from "../lib/secret-config";
+import { encryptConfig, decryptConfig } from "../lib/secret-config";
 import { MONITOR_TYPES, type MonitorType } from "../../shared/states";
 import { intervalSecondsOf } from "../../shared/schemas";
 import type { FastCandidate } from "../../shared/check-interval";
@@ -317,6 +317,11 @@ export async function createMonitor(
   return created;
 }
 
+/**
+ * Replace a monitor's settings; null when there is no such monitor. The config
+ * is stored exactly as given: the caller has already filled in the credentials
+ * an edit left unchanged (`keepStoredSecrets`, routes/monitors.ts).
+ */
 export async function updateMonitor(
   env: Env,
   id: string,
@@ -330,12 +335,11 @@ export async function updateMonitor(
   const graceSeconds =
     input.type === "heartbeat" ? input.config.graceSeconds : null;
   const assertions = input.type === "http" ? input.assertions : null;
-  // Preserve secrets the client redacted (sent empty), then encrypt at rest.
-  const merged = mergeSecrets(
+  const storedConfig = await encryptConfig(
+    env,
+    input.type,
     input.config as Record<string, unknown>,
-    existing.config as Record<string, unknown>,
   );
-  const storedConfig = await encryptConfig(env, input.type, merged);
 
   // Full replace of mutable fields; id, heartbeat_token, created_at and
   // sort_order are preserved (type is immutable, enforced at the route layer).
