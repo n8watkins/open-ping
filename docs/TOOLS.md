@@ -72,9 +72,10 @@ URLs.
 A blocked target returns `400 { "error": "blocked_url" }`; a malformed URL returns
 `400 { "error": "invalid_url" }`.
 - **Rate limiting.**
-Fixed one-minute windows counted in D1 cap each client IP at **15 requests/min**
-and enforce a **global ceiling of 300 requests/min** across all callers.
-When either limit is hit the API returns `429 { "error": "rate_limited" }` with a
+Each client IP (for IPv6, its /64) gets **15 requests/min**, each target host
+**30 requests/min** and all callers together **300 requests/min**.
+When any limit is hit the API returns `429 { "error": "rate_limited" }` with a
 `Retry-After` header.
 
-This is the same rate-limit table added by migration `0007_rate_limits.sql`.
+The counters live in Cloudflare's Rate Limiting binding (`PUBLIC_LIMITER` in `wrangler.jsonc`), not in D1, so no one can use up the free plan's daily database writes through this tool.
+They are approximate and count separately in each Cloudflare location.

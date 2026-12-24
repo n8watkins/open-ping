@@ -72,6 +72,14 @@
       "name": "EVENT_LIMITER",
       "namespace_id": "4271",
       "simple": { "limit": 30, "period": 60 }
+    },
+    // Caps "Is it down?" and sign-in attempts, which anyone can call, without a
+    // database write (src/worker/lib/public-limit.ts). Leave the limit: each
+    // route's own cap is a share of it.
+    {
+      "name": "PUBLIC_LIMITER",
+      "namespace_id": "4272",
+      "simple": { "limit": 3000, "period": 60 }
     }
   ],
   "d1_databases": [

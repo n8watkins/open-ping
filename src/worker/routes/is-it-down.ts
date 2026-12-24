@@ -4,7 +4,7 @@ import type { AppEnv } from "../types";
 import { httpConfigSchema } from "../../shared/schemas";
 import { assertSafeUrl } from "../lib/ssrf";
 import { runHttpCheck } from "../checks/http";
-import { hitRateLimit } from "../db/rate-limit";
+import { allowPublic, callerKey, PUBLIC_LIMIT_RETRY_SECONDS } from "../lib/public-limit";
 import { checkerUserAgent } from "../lib/user-agent";
 
 /**
@@ -18,8 +18,8 @@ import { checkerUserAgent } from "../lib/user-agent";
  *  - SSRF: `assertSafeUrl` rejects loopback/private/link-local/metadata targets
  *    and credentialed URLs (400 blocked_url). runHttpCheck additionally
  *    re-validates every redirect hop.
- *  - Rate limiting: a fixed-window counter in D1 caps requests per client IP,
- *    per target hostname, and overall (429 rate_limited).
+ *  - Rate limiting: caps requests per client IP, per target hostname, and
+ *    overall (429 rate_limited), without a D1 write (lib/public-limit.ts).
  */
 export const isItDown = new Hono<AppEnv>();
 
@@ -53,8 +53,6 @@ const GLOBAL_LIMIT = 300;
 const PER_TARGET_LIMIT = 30;
 /** Short outbound timeout - this is a liveness probe, not a full monitor. */
 const CHECK_TIMEOUT_MS = 10_000;
-/** Fallback bucket when Cloudflare doesn't provide a client IP (e.g. local dev). */
-const UNKNOWN_IP = "unknown";
 
 export interface IsItDownResponse {
   up: boolean;
@@ -82,24 +80,12 @@ isItDown.post("/", async (c) => {
   // otherwise one IP sending ~GLOBAL_LIMIT requests/min could 429 the tool for
   // everyone. This way a single IP can only ever consume its PER_IP_LIMIT share
   // of the global budget.
-  const ip = c.req.header("cf-connecting-ip") ?? UNKNOWN_IP;
-  const ipHit = await hitRateLimit(c.env, `iid:ip:${ip}`, PER_IP_LIMIT);
-  if (!ipHit.allowed) {
-    c.header("Retry-After", String(ipHit.retryAfterSeconds));
-    return c.json({ error: "rate_limited" }, 429);
-  }
-  const targetHit = await hitRateLimit(
-    c.env,
-    `iid:host:${safe.url.hostname.toLowerCase()}`,
-    PER_TARGET_LIMIT,
-  );
-  if (!targetHit.allowed) {
-    c.header("Retry-After", String(targetHit.retryAfterSeconds));
-    return c.json({ error: "rate_limited" }, 429);
-  }
-  const globalHit = await hitRateLimit(c.env, "iid:global", GLOBAL_LIMIT);
-  if (!globalHit.allowed) {
-    c.header("Retry-After", String(globalHit.retryAfterSeconds));
+  const allowed =
+    (await allowPublic(c.env, `iid:ip:${callerKey(c.req.header("cf-connecting-ip"))}`, PER_IP_LIMIT)) &&
+    (await allowPublic(c.env, `iid:host:${safe.url.hostname.toLowerCase()}`, PER_TARGET_LIMIT)) &&
+    (await allowPublic(c.env, "iid:global", GLOBAL_LIMIT));
+  if (!allowed) {
+    c.header("Retry-After", String(PUBLIC_LIMIT_RETRY_SECONDS));
     return c.json({ error: "rate_limited" }, 429);
   }
 

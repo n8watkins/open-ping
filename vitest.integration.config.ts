@@ -19,7 +19,11 @@ export default defineConfig({
         // CONFIRM_REGIONS stays unset, so only the tests that turn it on use them.
         durableObjects: { REGION_PROBE: { className: "RegionProbe", useSQLite: true } },
         // The landing click counter's per-visitor limit (wrangler.jsonc ratelimits).
-        ratelimits: { EVENT_LIMITER: { namespace_id: "4271", simple: { limit: 30, period: 60 } } },
+        // ...and the one for every route anyone can call.
+        ratelimits: {
+          EVENT_LIMITER: { namespace_id: "4271", simple: { limit: 30, period: 60 } },
+          PUBLIC_LIMITER: { namespace_id: "4272", simple: { limit: 3000, period: 60 } },
+        },
         bindings: {
           API_TOKEN: "integration-api-token",
           APP_URL: "https://openping.test",

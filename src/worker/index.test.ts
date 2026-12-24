@@ -219,7 +219,7 @@ describe("worker fetch - SPA fallback + secureHeaders", () => {
       DB: {
         prepare: () => ({
           bind: () => ({
-            first: async () => ({ count: 1 }),
+            first: async () => ({ value: "signing-key", encrypted: 0 }),
             run: async () => ({}),
           }),
         }),
@@ -240,20 +240,16 @@ describe("worker fetch - SPA fallback + secureHeaders", () => {
     expect(res.headers.get("set-cookie") ?? "").toContain("op_oauth_state=");
   });
 
-  it("rate-limits OAuth starts before creating a state token", async () => {
-    let stateInsertAttempted = false;
+  it("rate-limits OAuth starts before touching the database", async () => {
+    let databaseUsed = false;
     const env = {
       GITHUB_CLIENT_ID: "Ov23test",
       APP_URL: "https://example.com",
+      PUBLIC_LIMITER: { limit: async () => ({ success: false }) },
       DB: {
-        prepare: (sql: string) => {
-          if (sql.includes("auth_tokens")) stateInsertAttempted = true;
-          return {
-            bind: () => ({
-              first: async () => ({ count: 21 }),
-              run: async () => ({}),
-            }),
-          };
+        prepare: () => {
+          databaseUsed = true;
+          throw new Error("no query expected");
         },
       },
     } as unknown as Env;
@@ -271,7 +267,7 @@ describe("worker fetch - SPA fallback + secureHeaders", () => {
       "https://example.com/login?error=rate_limited",
     );
     expect(res.headers.get("retry-after")).toBeTruthy();
-    expect(stateInsertAttempted).toBe(false);
+    expect(databaseUsed).toBe(false);
   });
 });
 
