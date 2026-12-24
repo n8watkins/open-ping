@@ -8,7 +8,7 @@ import { afterSignInPath } from "./app-signin";
 import { appUrlFromEnv } from "../lib/app-origin";
 import { allowPublicCaller, PUBLIC_LIMIT_RETRY_SECONDS } from "../lib/public-limit";
 import { getAdminEmail, getAdminGithubLogin } from "../lib/admin";
-import { isSetupComplete, isSetupTokenUnspent, spendSetupToken } from "../db/setup";
+import { isSetupComplete, isSetupTokenUnspent } from "../db/setup";
 import {
   countPasskeys,
   deletePasskey,
@@ -237,8 +237,8 @@ passkeyAuth.post("/recover/verify", async (c) => {
   const parsed = registrationBody.safeParse(await c.req.json().catch(() => undefined));
   if (!parsed.success) return c.json({ error: "validation", issues: parsed.error.issues }, 400);
   try {
+    // Stores the passkey and spends the token together, so only one request can.
     const row = await finishRegistration(c, "recovery", parsed.data.credential, null);
-    await spendSetupToken(c.env);
     // Registering it was this sign-in, so it counts as used.
     await recordPasskeyUse(c.env, row, row.sign_count, row.backup_state === 1);
     // Recovery means control of the account was in doubt: sign out every

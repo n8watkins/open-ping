@@ -307,7 +307,7 @@ Otherwise the Cloudflare account is the root of trust:
    Recovery signs out every other session first, whichever way it signed in, so a device that lost control or a stolen cookie no longer works.
 3. Review Settings > Sign-in & security and remove every passkey you no longer have or don't recognize: a lost device's passkey still works until it is removed.
 
-Recovery accepts only a token whose hash differs from `setup_token_spent_hash`, then stores the new hash, so each token works once and the token that set the install up never does.
+Recovery accepts only a token whose hash differs from `setup_token_spent_hash` and stores the new hash together with the new passkey, in one transaction, so each token works once, even for two requests at the same moment, and the token that set the install up never does.
 On installs finished before passkeys existed nothing is recorded yet: the first passkey registration records the token set at that time, and recovery refuses until a new one is set.
 Anyone who can set Worker secrets can already change everything about the install, so this adds no new way in.
 
