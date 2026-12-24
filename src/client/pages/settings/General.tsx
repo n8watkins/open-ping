@@ -123,7 +123,7 @@ function GeneralCard({ hosted }: { hosted: boolean }) {
     <div className="stagger space-y-6 [&>*]:animate-enter">
       <Card className="p-5">
         <CardHeader>
-          <CardTitle>General</CardTitle>
+          <CardTitle as="h2">General</CardTitle>
         </CardHeader>
         <p className="-mt-1 mb-5 text-sm text-ink-muted">
           {hosted

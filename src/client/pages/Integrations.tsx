@@ -1,3 +1,4 @@
+import { useFocusFirstField, useFocusReturn } from "../lib/useFormFocus";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -163,6 +164,7 @@ export default function Integrations() {
 
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const focusRoot = useFocusReturn<HTMLDivElement>(adding ? "new" : editingId);
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({});
   const [rowBusy, setRowBusy] = useState<Record<string, boolean>>({});
 
@@ -221,7 +223,7 @@ export default function Integrations() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div ref={focusRoot} className="mx-auto max-w-6xl">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <PageTitle description="Where OpenPing sends alerts: chat, email, webhooks and the devices you get push on.">
           Alerts
@@ -239,10 +241,11 @@ export default function Integrations() {
       <section className="mt-6 animate-enter">
         <Card>
           <CardHeader>
-            <CardTitle>Notification channels</CardTitle>
+            <CardTitle as="h2">Notification channels</CardTitle>
             {!adding && (
               <button
                 type="button"
+                data-opens="new"
                 onClick={() => {
                   setAdding(true);
                   setEditingId(null);
@@ -441,9 +444,11 @@ function ChannelRow({
             <Power className="size-4" />
           )}
         </IconButton>
-        <IconButton title="Edit" onClick={onEdit} disabled={busy}>
-          <Pencil className="size-4" />
-        </IconButton>
+        <span data-opens={channel.id} className="contents">
+          <IconButton title="Edit" onClick={onEdit} disabled={busy}>
+            <Pencil className="size-4" />
+          </IconButton>
+        </span>
         <IconButton title={`Delete ${channel.name ?? channel.type}`} onClick={onDelete} disabled={busy} danger>
           <Trash2 className="size-4" />
         </IconButton>
@@ -498,6 +503,7 @@ function ChannelForm({
   onCancel: () => void;
 }) {
   const isEdit = existing != null;
+  const formRef = useFocusFirstField<HTMLDivElement>();
   // Hosted mode: a new channel starts on a kind the plan includes.
   const plan = usePlan();
   const initialType: ChannelType = isChannelType(existing?.type)
@@ -583,9 +589,9 @@ function ChannelForm({
   const formClass = "space-y-3 rounded-lg border border-line bg-surface-2/40 p-4";
   const head = (
     <div className="flex items-center justify-between">
-      <h4 className="text-sm font-medium">
+      <h3 className="text-sm font-medium">
         {isEdit ? "Edit channel" : "Add channel"}
-      </h4>
+      </h3>
       <button
         type="button"
         onClick={onCancel}
@@ -621,15 +627,18 @@ function ChannelForm({
   // Hosted mode, a kind the plan doesn't include: the way to it, not a form that can't be saved.
   if (kindLimit) {
     return (
-      <div className={formClass}>
-        {head}
-        {typeField}
-        <PlanLimitNotice limit={kindLimit} />
+      <div ref={formRef}>
+        <div className={formClass}>
+          {head}
+          {typeField}
+          <PlanLimitNotice limit={kindLimit} />
+        </div>
       </div>
     );
   }
 
   return (
+    <div ref={formRef}>
     <form onSubmit={submit} className={formClass}>
       {head}
 
@@ -870,6 +879,7 @@ function ChannelForm({
         </button>
       </div>
     </form>
+    </div>
   );
 }
 
@@ -1026,7 +1036,7 @@ function PushDevices({ csrf }: { csrf: string | undefined }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Push devices</CardTitle>
+        <CardTitle as="h2">Push devices</CardTitle>
         <div className="flex items-center gap-2">
           {inApp && (
             <button

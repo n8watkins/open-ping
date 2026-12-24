@@ -95,7 +95,7 @@ export function HostedManagedCard({ account }: { account: HostedAccount }) {
   return (
     <Card className="p-5">
       <CardHeader>
-        <CardTitle>Managed by OpenPing Hosted</CardTitle>
+        <CardTitle as="h2">Managed by OpenPing Hosted</CardTitle>
       </CardHeader>
       <p className="-mt-1 text-sm leading-relaxed text-ink-muted">
         OpenPing Hosted runs this OpenPing for you: its address, sign-in, email delivery, encryption keys and updates.

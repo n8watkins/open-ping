@@ -116,7 +116,7 @@ export function PasskeysCard({ csrf }: { csrf: string | undefined }) {
     <section id="sign-in" className="scroll-mt-6">
       <Card className="p-5">
         <CardHeader>
-          <CardTitle>Passkeys</CardTitle>
+          <CardTitle as="h2">Passkeys</CardTitle>
         </CardHeader>
         <p className="-mt-1 mb-4 text-sm text-ink-muted">
           Sign in with your fingerprint, face, screen lock or a security key.

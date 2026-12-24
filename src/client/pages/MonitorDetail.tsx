@@ -287,11 +287,32 @@ export default function MonitorDetail() {
     );
   }
 
-  if (error || !data?.monitor) {
+  // Failed to load, as opposed to gone: say so, and offer to try again.
+  if (!data?.monitor && error && error !== "not_found") {
     return (
       <div className="mx-auto max-w-5xl">
         <EmptyState
           icon={<AlertTriangle className="size-6" />}
+          heading="h1"
+          title="Couldn't load this monitor"
+          description={error}
+          action={
+            <button type="button" onClick={() => void reload()} className={btnAccent}>
+              Try again
+            </button>
+          }
+        />
+      </div>
+    );
+  }
+
+  // A failed refresh keeps what is on screen.
+  if (!data?.monitor || error === "not_found") {
+    return (
+      <div className="mx-auto max-w-5xl">
+        <EmptyState
+          icon={<AlertTriangle className="size-6" />}
+          heading="h1"
           title="Monitor not found"
           description="This monitor may have been deleted, or the link is incorrect."
           action={

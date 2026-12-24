@@ -239,7 +239,7 @@ function initialForm(type: MonitorType = "http"): FormState {
     authUsername: "",
     authPassword: "",
     authToken: "",
-    timeoutMs: 60000,
+    timeoutMs: 30000,
     warmupTimeoutMs: 120000,
     followRedirects: true,
     expectedMin: 200,
@@ -324,7 +324,7 @@ function prefill(m: LoadedMonitor): FormState {
     } else if (auth.type === "bearer") {
       base.authToken = auth.token;
     }
-    base.timeoutMs = c.timeoutMs ?? 60000;
+    base.timeoutMs = c.timeoutMs ?? 30000;
     base.warmupTimeoutMs = c.warmupTimeoutMs ?? 120000;
     base.followRedirects = c.followRedirects ?? true;
     base.expectedMin = c.expectedStatus?.min ?? 200;
@@ -800,7 +800,8 @@ export default function MonitorEditor() {
   if (loadError) {
     return (
       <div className="mx-auto max-w-3xl">
-        <div className="rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down">
+        <h1 className="mb-3 text-xl font-semibold tracking-tight text-ink">Couldn't load this monitor</h1>
+        <div role="alert" className="rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down">
           {loadError}
         </div>
         <Link
