@@ -345,14 +345,30 @@ export function SignInPanel({
 
         {status && !githubEnabled && !emailEnabled && !passkeyConfigured && (
           <p className="rounded-lg border border-line bg-surface-2/60 px-3 py-2.5 text-center text-sm text-ink-muted">
-            No sign-in method is set up on this OpenPing yet. Its owner adds a passkey, GitHub or an email address in
-            the setup wizard.
+            {status.setupComplete ? (
+              <>
+                No sign-in method works on this OpenPing. If it's yours, set a new{" "}
+                <span className="font-mono">SETUP_TOKEN</span> in Cloudflare and use it to{" "}
+                <Link to="/recover" onClick={onNavigate} className={linkClass}>
+                  create a passkey
+                </Link>
+                .
+              </>
+            ) : (
+              <>
+                No sign-in method is set up on this OpenPing yet. If it's yours,{" "}
+                <Link to="/setup" onClick={onNavigate} className={linkClass}>
+                  finish setup
+                </Link>{" "}
+                and create a passkey.
+              </>
+            )}
           </p>
         )}
 
-        {passkeyHere && (
+        {status?.setupComplete && (passkeyHere || githubEnabled || emailEnabled) && (
           <p className="text-center text-xs text-ink-faint">
-            Lost your passkey?{" "}
+            {passkeyHere ? "Lost your passkey?" : "Can't sign in?"}{" "}
             <Link to="/recover" onClick={onNavigate} className="underline underline-offset-4 hover:text-ink">
               Recover access
             </Link>

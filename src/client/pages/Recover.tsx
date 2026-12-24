@@ -99,7 +99,7 @@ function RecoverWithToken() {
         <form onSubmit={(e) => void submit(e)} className="rounded-card border border-line bg-surface p-6" noValidate>
           <h1 className="text-center text-lg font-semibold tracking-tight text-ink">Recover access</h1>
           <p className="mt-3 text-sm leading-relaxed text-ink-muted">
-            Lost every passkey? Set a new setup token in Cloudflare, then enter it here to create a new passkey and
+            Lost every passkey, or never had one? Set a new setup token in Cloudflare, then enter it here to create a new passkey and
             sign in. Each token works once, and every other device is signed out.
           </p>
           <pre className="mt-3 overflow-x-auto rounded-lg border border-line bg-canvas/60 px-3 py-2 font-mono text-xs text-ink">
