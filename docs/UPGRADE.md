@@ -42,6 +42,12 @@ git push
 If git refuses to merge unrelated histories (a copy may start without this repository's history), add `--allow-unrelated-histories` to that first pull.
 GitHub's web interface can't sync a copy that isn't a fork, so this needs git; after the first time, `git pull upstream main && git push` is the whole upgrade.
 
+## Email after v0.21.0
+
+Later versions can also send email through Cloudflare Email Service, with no API key.
+If you set `RESEND_API_KEY`, nothing changes: your email still goes through Resend.
+To switch, set up a sending domain ([Install, "Email"](./INSTALL.md#email)) and set `EMAIL_TRANSPORT` to `cloudflare`.
+
 ## Security migrations in `0008` and `0009`
 
 Migrations `0008_push_subscription_secrets.sql` and `0009_heartbeat_token_hash.sql` add lookup hashes that allow capability credentials to be protected without breaking existing installations.

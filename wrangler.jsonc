@@ -50,7 +50,7 @@
     // (src/worker/lib/error-reporting.ts).
     "SENTRY_DSN": "",
     // Which provider sends email: "cloudflare" (the EMAIL binding) or "resend"
-    // (RESEND_API_KEY). Empty picks Cloudflare when the EMAIL binding exists, else Resend when a key is set.
+    // (RESEND_API_KEY). Empty picks Resend when a key is set, else Cloudflare.
     "EMAIL_TRANSPORT": "",
     // The From address when the email_from setting is empty, e.g.
     // "OpenPing <alerts@your-domain.com>". It must be on a domain onboarded for sending.

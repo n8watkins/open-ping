@@ -12,11 +12,10 @@ import type { SendResult } from "./channels/http";
  *   n8watkins/mailroom, app "openping"), every email goes through mailroom,
  *   which holds the account's one Email Service binding and its monthly caps.
  *   MAILROOM wins over EMAIL and Resend when it is present.
- * - Otherwise a plain install sends through Cloudflare Email Service, the Worker's
- *   `EMAIL` send_email binding (no API key), from the `email_from` setting.
- *   Resend (RESEND_API_KEY, channels/resend.ts) stays as an optional transport
- *   for self-hosters who bring their own key: set EMAIL_TRANSPORT=resend to
- *   use it while the EMAIL binding exists, or remove the binding.
+ * - Otherwise a plain install that set its own RESEND_API_KEY sends through
+ *   Resend (channels/resend.ts), and one without a key through Cloudflare Email
+ *   Service, the Worker's `EMAIL` send_email binding (no API key), both from the
+ *   `email_from` setting. EMAIL_TRANSPORT (cloudflare or resend) picks one.
  * - In hosted mode it sends only through the platform's capability
  *   (`props.platform.sendEmail`, docs/hosted/CONTRACT.md, section 4), which
  *   picks the From address and counts the tenant's daily cap. The hosted gate
@@ -80,10 +79,12 @@ export function mailProvider(env: Env): MailProvider | null {
   const wanted = env.EMAIL_TRANSPORT?.trim().toLowerCase();
   if (wanted === "resend") return env.RESEND_API_KEY ? "resend" : null;
   if (wanted === "cloudflare") return env.EMAIL ? "cloudflare" : null;
-  // Unset: Cloudflare is the default whenever the binding exists; an install
-  // without it that has a Resend key keeps sending through Resend.
-  if (env.EMAIL) return "cloudflare";
-  return env.RESEND_API_KEY ? "resend" : null;
+  // Unset: a Resend key is something the owner set on purpose, while the EMAIL
+  // binding ships in wrangler.jsonc, so it says nothing about whether Cloudflare
+  // Email is set up. An install that sent through Resend before the binding
+  // existed must keep doing so after an upgrade.
+  if (env.RESEND_API_KEY) return "resend";
+  return env.EMAIL ? "cloudflare" : null;
 }
 
 /** The From address used when the `email_from` setting is empty. */

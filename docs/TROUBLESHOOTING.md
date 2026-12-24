@@ -36,8 +36,9 @@ OpenPing checks monitors from a **Cron Trigger that fires every 12 minutes**
   A row stuck in `pending`/`failed` carries a `last_error` explaining why;
   `dead` means it exhausted retries.
   Sent and dead rows are cleared 30 days after they finish.
-- **Email:** verify `RESEND_API_KEY` is set and your Resend sending
-  domain/sender is verified.
+- **Email:** with `RESEND_API_KEY` set, check that your Resend sending
+  domain/sender is verified; without it, that your domain is onboarded for
+  Cloudflare Email ([Install, "Email"](./INSTALL.md#email)).
 - **Slack, Teams, Discord, Telegram or webhook:** re-check the URL (or the
   Telegram bot token and chat id); use the channel's **Send test** button and
   read its error. [Alert channels](./ALERT_CHANNELS.md) lists the accepted URLs
@@ -72,7 +73,7 @@ succeeds but you're rejected:
 - Update a Worker-secret override with `npx wrangler secret put ADMIN_GITHUB_LOGIN`.
   Ordinary `wrangler secret put` updates the deployed Worker directly and does not need a follow-up deploy.
 
-For email/magic-link sign-in, use the administrator email saved in setup or the `ADMIN_EMAIL` Worker-secret override, plus a working `RESEND_API_KEY`.
+For email/magic-link sign-in, use the administrator email saved in setup or the `ADMIN_EMAIL` Worker-secret override, plus working email ([Install, "Email"](./INSTALL.md#email)).
 
 ## Database errors / "no such table"
 

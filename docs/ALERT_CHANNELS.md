@@ -10,7 +10,7 @@ Every channel has a **Send test** button that delivers a test alert right away a
 | Microsoft Teams | A Workflows webhook URL | The URL |
 | Discord | A channel webhook URL | The URL |
 | Telegram | A bot token and a chat id | The bot token |
-| Email | A recipient address (sent through Resend) | Nothing (needs `RESEND_API_KEY`) |
+| Email | A recipient address (sent through Cloudflare Email or Resend, see [Install, "Email"](./INSTALL.md#email)) | Nothing |
 | Webhook | Any https URL, plus an optional signing secret | The URL and the secret |
 
 Secrets are encrypted at rest under `MASTER_KEY`, are never sent back to the browser, the CLI or an MCP client, and are covered by a `MASTER_KEY` rotation (see [Security](./SECURITY.md)).

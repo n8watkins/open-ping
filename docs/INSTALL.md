@@ -234,9 +234,8 @@ Set the sender under **Settings** (`email_from`, for example `OpenPing <alerts@y
 The address must be on the onboarded domain.
 `EMAIL_DAILY_CAP` (default 150) limits sends per UTC day; extra ones wait for the next day.
 
-Or bring your own Resend key (its free tier works): set `RESEND_API_KEY` and the `EMAIL_TRANSPORT` variable to `resend`.
-Optional: set your own `RESEND_API_KEY` to send through Resend instead of Cloudflare Email.
-Without `EMAIL_TRANSPORT`, Cloudflare is used whenever the `EMAIL` binding exists, and Resend only when the binding is removed.
+Or bring your own Resend key (its free tier works): set `RESEND_API_KEY`, and email goes through Resend instead of Cloudflare Email.
+To keep the key but send through Cloudflare, set the `EMAIL_TRANSPORT` variable to `cloudflare`.
 
 A `MAILROOM` service binding (a shared sending Worker, as the canonical install uses) wins over both: every email goes through its `send()` and its own caps apply as well as `EMAIL_DAILY_CAP`.
 You do not need it.

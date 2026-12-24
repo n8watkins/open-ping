@@ -63,7 +63,7 @@
         "description": "Leave empty. To get error reports from the Worker and the browser, set a Sentry DSN of your own; nothing is sent without one."
       },
       "EMAIL_TRANSPORT": {
-        "description": "Leave empty to send email through Cloudflare Email Service when the EMAIL binding exists. Set it to resend to send through your own Resend account (RESEND_API_KEY) instead."
+        "description": "Leave empty: email goes through your own Resend account when RESEND_API_KEY is set, and through Cloudflare Email Service otherwise. Set it to cloudflare or resend to choose one."
       },
       "DEFAULT_EMAIL_FROM": {
         "description": "Optional. The From address for email when the email_from setting is empty, for example OpenPing <alerts@your-domain.com>. It must be on a domain onboarded for sending."
